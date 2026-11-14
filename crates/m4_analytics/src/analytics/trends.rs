@@ -77,9 +77,14 @@ pub fn evaluate_trend(
     confidence: Confidence,
 ) -> Option<Trend> {
     let slope = slope_per_hour(points)?;
-    let direction = if slope > 0.5 {
+    // Ambang sensitivitas per jam per parameter
+    let threshold = match param {
+        Parameter::Moisture | Parameter::Temperature => 0.5,
+        Parameter::Ph | Parameter::Ec => 0.05,
+    };
+    let direction = if slope > threshold {
         TrendDirection::Rising
-    } else if slope < -0.5 {
+    } else if slope < -threshold {
         TrendDirection::Falling
     } else {
         TrendDirection::Stable
