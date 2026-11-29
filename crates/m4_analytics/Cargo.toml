@@ -10,5 +10,6 @@ chrono = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
+serde_json = { workspace = true }
 soil_contracts = { workspace = true, features = ["mock"] }
 tokio = { workspace = true }
