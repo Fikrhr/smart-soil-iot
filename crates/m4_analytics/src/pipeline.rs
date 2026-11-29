@@ -52,6 +52,8 @@ pub fn process_soil_pipeline(window: &ReadingWindow) -> Result<AnalysisResult> {
     ];
 
     let mut mean_moisture = 0.0f32;
+    let mut mean_ph: Option<f32> = None;
+    let mut mean_ec: Option<f32> = None;
 
     for &param in &MONITORED_PARAMETERS {
         let raw = window.series(param);
@@ -64,8 +66,11 @@ pub fn process_soil_pipeline(window: &ReadingWindow) -> Result<AnalysisResult> {
 
         if let Some(avg) = statistics::mean(&vals_f64) {
             let avg_f32 = avg as f32;
-            if param == Parameter::Moisture {
-                mean_moisture = avg_f32;
+            match param {
+                Parameter::Moisture => mean_moisture = avg_f32,
+                Parameter::Ph => mean_ph = Some(avg_f32),
+                Parameter::Ec => mean_ec = Some(avg_f32),
+                Parameter::Temperature => {}
             }
             let label = match param {
                 Parameter::Moisture => "mean_moisture_pct",
@@ -81,7 +86,14 @@ pub fn process_soil_pipeline(window: &ReadingWindow) -> Result<AnalysisResult> {
         }
     }
 
-    let risks = anomaly::evaluate_risks(mean_moisture, confidence);
+    let risks = anomaly::evaluate_risks_full(
+        &anomaly::RiskInputs {
+            mean_moisture,
+            mean_ph,
+            mean_ec,
+        },
+        confidence,
+    );
     let anomalies = anomaly::detect_anomalies(window);
 
     Ok(AnalysisResult {

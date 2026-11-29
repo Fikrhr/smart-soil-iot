@@ -211,32 +211,114 @@ pub fn detect_anomalies(window: &ReadingWindow) -> Vec<Anomaly> {
     all
 }
 
-/// Evaluasi skor risiko genangan air dan kekeringan.
+// ---------- skor risiko ----------
+
+/// Rata-rata parameter pada jendela data, masukan untuk skor risiko.
+/// `mean_ph` dan `mean_ec` bernilai `None` bila parameternya tidak tersedia.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RiskInputs {
+    pub mean_moisture: f32,
+    pub mean_ph: Option<f32>,
+    pub mean_ec: Option<f32>,
+}
+
+/// Ambang skor risiko pH dan EC untuk lahan gambut (bisa diubah, bukan angka tertanam).
+#[derive(Debug, Clone)]
+pub struct RiskConfig {
+    /// Batas bawah rentang pH yang wajar.
+    pub ph_ideal_min: f32,
+    /// Batas atas rentang pH yang wajar.
+    pub ph_ideal_max: f32,
+    /// Simpangan pH di luar rentang yang dihitung sebagai skor 1.0.
+    pub ph_scale: f32,
+    /// Batas atas EC (mS/cm) yang masih wajar.
+    pub ec_ideal_max: f32,
+    /// Kelebihan EC di atas batas yang dihitung sebagai skor 1.0.
+    pub ec_scale: f32,
+}
+
+impl Default for RiskConfig {
+    fn default() -> Self {
+        Self {
+            ph_ideal_min: 3.5,
+            ph_ideal_max: 5.5,
+            ph_scale: 1.0,
+            ec_ideal_max: 1.0,
+            ec_scale: 2.0,
+        }
+    }
+}
+
+fn risk_level(score: f32) -> RiskLevel {
+    if score >= 0.85 {
+        RiskLevel::Critical
+    } else if score >= 0.6 {
+        RiskLevel::High
+    } else if score >= 0.3 {
+        RiskLevel::Medium
+    } else {
+        RiskLevel::Low
+    }
+}
+
+fn make_score(kind: RiskKind, raw: f32, confidence: Confidence) -> RiskScore {
+    let score = raw.clamp(0.0, 1.0);
+    RiskScore {
+        kind,
+        score,
+        level: risk_level(score),
+        confidence,
+    }
+}
+
+/// Skor risiko lengkap: Waterlogging, Dryness, serta PhShift dan EcAnomaly
+/// (dua terakhir hanya dihitung bila rata-ratanya tersedia).
+pub fn evaluate_risks_with(
+    inputs: &RiskInputs,
+    confidence: Confidence,
+    cfg: &RiskConfig,
+) -> Vec<RiskScore> {
+    let wet = (inputs.mean_moisture - 75.0) / 20.0;
+    let dry = -(inputs.mean_moisture - 45.0) / 25.0;
+    let mut risks = vec![
+        make_score(RiskKind::Waterlogging, wet, confidence),
+        make_score(RiskKind::Dryness, dry, confidence),
+    ];
+
+    if let Some(ph) = inputs.mean_ph {
+        let deviation = (cfg.ph_ideal_min - ph).max(ph - cfg.ph_ideal_max).max(0.0);
+        risks.push(make_score(
+            RiskKind::PhShift,
+            deviation / cfg.ph_scale,
+            confidence,
+        ));
+    }
+    if let Some(ec) = inputs.mean_ec {
+        let excess = (ec - cfg.ec_ideal_max).max(0.0);
+        risks.push(make_score(
+            RiskKind::EcAnomaly,
+            excess / cfg.ec_scale,
+            confidence,
+        ));
+    }
+    risks
+}
+
+/// Skor risiko lengkap dengan ambang bawaan.
+pub fn evaluate_risks_full(inputs: &RiskInputs, confidence: Confidence) -> Vec<RiskScore> {
+    evaluate_risks_with(inputs, confidence, &RiskConfig::default())
+}
+
+/// Versi lama (hanya kelembapan), dipertahankan agar pemanggil lain tidak rusak.
 pub fn evaluate_risks(mean_moisture: f32, confidence: Confidence) -> Vec<RiskScore> {
-    let wet_score = ((mean_moisture - 75.0) / 20.0).clamp(0.0, 1.0);
-    let dry_score = (-(mean_moisture - 45.0) / 25.0).clamp(0.0, 1.0);
-
-    let level = |s: f32| match s {
-        s if s >= 0.85 => RiskLevel::Critical,
-        s if s >= 0.6 => RiskLevel::High,
-        s if s >= 0.3 => RiskLevel::Medium,
-        _ => RiskLevel::Low,
-    };
-
-    vec![
-        RiskScore {
-            kind: RiskKind::Waterlogging,
-            score: wet_score,
-            level: level(wet_score),
-            confidence,
+    evaluate_risks_full(
+        &RiskInputs {
+            mean_moisture,
+            mean_ph: None,
+            mean_ec: None,
         },
-        RiskScore {
-            kind: RiskKind::Dryness,
-            score: dry_score,
-            level: level(dry_score),
-            confidence,
-        },
-    ]
+        confidence,
+    )
 }
 
 #[cfg(test)]
@@ -325,5 +407,105 @@ mod tests {
     fn single_ec_spike_is_not_salinity_stress() {
         let w = window(&[(60.0, 4.0, 0.5), (60.0, 4.0, 3.0), (60.0, 4.0, 0.5)]);
         assert!(detect_salinity_stress(&w, &SalinityConfig::default()).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod risk_tests {
+    use super::*;
+
+    fn find(risks: &[RiskScore], kind: RiskKind) -> Option<&RiskScore> {
+        risks.iter().find(|r| r.kind == kind)
+    }
+
+    fn inputs(m: f32, ph: Option<f32>, ec: Option<f32>) -> RiskInputs {
+        RiskInputs {
+            mean_moisture: m,
+            mean_ph: ph,
+            mean_ec: ec,
+        }
+    }
+
+    fn level_of(risks: &[RiskScore], kind: RiskKind) -> RiskLevel {
+        find(risks, kind)
+            .map(|r| r.level)
+            .expect("risiko harus ada")
+    }
+
+    #[test]
+    fn legacy_evaluate_risks_returns_only_moisture_risks() {
+        let risks = evaluate_risks(60.0, Confidence::new(1.0));
+        assert_eq!(risks.len(), 2);
+        assert!(find(&risks, RiskKind::PhShift).is_none());
+        assert!(find(&risks, RiskKind::EcAnomaly).is_none());
+    }
+
+    #[test]
+    fn missing_ph_and_ec_are_skipped() {
+        let risks = evaluate_risks_full(&inputs(60.0, None, None), Confidence::new(1.0));
+        assert_eq!(risks.len(), 2);
+    }
+
+    #[test]
+    fn peat_baseline_is_low_risk_for_all_kinds() {
+        let risks = evaluate_risks_full(&inputs(60.0, Some(4.0), Some(0.5)), Confidence::new(1.0));
+        assert_eq!(risks.len(), 4);
+        assert!(risks.iter().all(|r| r.level == RiskLevel::Low));
+    }
+
+    #[test]
+    fn acidic_mean_ph_raises_ph_shift() {
+        let risks = evaluate_risks_full(&inputs(60.0, Some(2.8), Some(0.5)), Confidence::new(1.0));
+        assert_eq!(level_of(&risks, RiskKind::PhShift), RiskLevel::High);
+    }
+
+    #[test]
+    fn alkaline_mean_ph_is_critical_ph_shift() {
+        let risks = evaluate_risks_full(&inputs(60.0, Some(7.0), Some(0.5)), Confidence::new(1.0));
+        assert_eq!(level_of(&risks, RiskKind::PhShift), RiskLevel::Critical);
+    }
+
+    #[test]
+    fn ph_inside_ideal_band_has_zero_score() {
+        for ph in [3.5_f32, 4.5, 5.5] {
+            let risks = evaluate_risks_full(&inputs(60.0, Some(ph), None), Confidence::new(1.0));
+            let s = find(&risks, RiskKind::PhShift).expect("PhShift harus ada");
+            assert_eq!(s.level, RiskLevel::Low, "pH {ph}");
+        }
+    }
+
+    #[test]
+    fn high_ec_raises_ec_anomaly() {
+        let medium = evaluate_risks_full(&inputs(60.0, Some(4.0), Some(1.8)), Confidence::new(1.0));
+        assert_eq!(level_of(&medium, RiskKind::EcAnomaly), RiskLevel::Medium);
+        let critical =
+            evaluate_risks_full(&inputs(60.0, Some(4.0), Some(3.0)), Confidence::new(1.0));
+        assert_eq!(
+            level_of(&critical, RiskKind::EcAnomaly),
+            RiskLevel::Critical
+        );
+    }
+
+    #[test]
+    fn custom_config_changes_ph_band() {
+        let cfg = RiskConfig {
+            ph_ideal_min: 4.0,
+            ..RiskConfig::default()
+        };
+        let risks = evaluate_risks_with(&inputs(60.0, Some(3.5), None), Confidence::new(1.0), &cfg);
+        assert_eq!(level_of(&risks, RiskKind::PhShift), RiskLevel::Medium);
+    }
+
+    #[test]
+    fn extreme_values_keep_scores_finite_and_in_range() {
+        for i in [
+            inputs(100.0, Some(0.0), Some(1000.0)),
+            inputs(0.0, Some(14.0), Some(0.0)),
+        ] {
+            for r in evaluate_risks_full(&i, Confidence::new(1.0)) {
+                assert!(r.score.is_finite());
+                assert!((0.0..=1.0).contains(&r.score), "{:?}", r.kind);
+            }
+        }
     }
 }
