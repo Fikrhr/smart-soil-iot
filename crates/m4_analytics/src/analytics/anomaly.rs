@@ -1,5 +1,7 @@
 //! Anggota 4: Deteksi anomali agroekologi dan validasi fisik sensor.
 
+use std::collections::BTreeMap;
+
 use chrono::{DateTime, Duration, Utc};
 
 use soil_contracts::{
@@ -68,14 +70,18 @@ impl Default for SalinityConfig {
 // ---------- helper ----------
 
 /// Deret satu parameter: hanya data usable, nilai valid, terurut waktu.
+/// Pengurutan lewat BTreeMap dengan kunci (waktu, urutan asli), jadi stabil dan tanpa variabel yang diubah.
 fn series_of(window: &ReadingWindow, p: Parameter) -> Series {
-    let mut s: Series = window
+    window
         .series(p)
         .into_iter()
         .filter(|(_, v)| v.is_finite())
-        .collect();
-    s.sort_by_key(|(ts, _)| *ts);
-    s
+        .enumerate()
+        .map(|(i, (ts, v))| ((ts, i), v))
+        .collect::<BTreeMap<_, _>>()
+        .into_iter()
+        .map(|((ts, _), v)| (ts, v))
+        .collect()
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -88,32 +94,34 @@ struct Run {
 
 /// Cari rentetan sampel berurutan yang memenuhi syarat.
 fn find_runs(series: &Series, pred: impl Fn(f32) -> bool) -> Vec<Run> {
-    let mut runs = Vec::new();
-    let mut cur: Option<Run> = None;
-    for &(ts, v) in series {
-        if pred(v) {
-            cur = Some(match cur {
-                Some(r) => Run {
-                    end: ts,
-                    count: r.count + 1,
-                    peak: r.peak.max(v),
-                    ..r
-                },
-                None => Run {
-                    start: ts,
-                    end: ts,
-                    count: 1,
-                    peak: v,
-                },
+    let (done, last) =
+        series
+            .iter()
+            .fold((Vec::<Run>::new(), None::<Run>), |(done, cur), &(ts, v)| {
+                if pred(v) {
+                    let next = match cur {
+                        Some(r) => Run {
+                            end: ts,
+                            count: r.count + 1,
+                            peak: r.peak.max(v),
+                            ..r
+                        },
+                        None => Run {
+                            start: ts,
+                            end: ts,
+                            count: 1,
+                            peak: v,
+                        },
+                    };
+                    (done, Some(next))
+                } else {
+                    match cur {
+                        Some(r) => (done.into_iter().chain([r]).collect(), None),
+                        None => (done, None),
+                    }
+                }
             });
-        } else if let Some(r) = cur.take() {
-            runs.push(r);
-        }
-    }
-    if let Some(r) = cur {
-        runs.push(r);
-    }
-    runs
+    done.into_iter().chain(last).collect()
 }
 
 // ---------- tiga detektor ----------
@@ -202,13 +210,17 @@ pub fn detect_salinity_stress(window: &ReadingWindow, cfg: &SalinityConfig) -> V
 }
 
 /// Deteksi semua anomali pada jendela data (dipakai oleh pipeline).
+/// Hasil diurutkan menurut waktu (stabil bila waktunya sama).
 pub fn detect_anomalies(window: &ReadingWindow) -> Vec<Anomaly> {
-    let mut all = Vec::new();
-    all.extend(detect_waterlogging(window, &WaterloggingConfig::default()));
-    all.extend(detect_acid_shock(window, &AcidShockConfig::default()));
-    all.extend(detect_salinity_stress(window, &SalinityConfig::default()));
-    all.sort_by_key(|a| a.ts);
-    all
+    detect_waterlogging(window, &WaterloggingConfig::default())
+        .into_iter()
+        .chain(detect_acid_shock(window, &AcidShockConfig::default()))
+        .chain(detect_salinity_stress(window, &SalinityConfig::default()))
+        .enumerate()
+        .map(|(i, a)| ((a.ts, i), a))
+        .collect::<BTreeMap<_, _>>()
+        .into_values()
+        .collect()
 }
 
 // ---------- skor risiko ----------
@@ -280,28 +292,22 @@ pub fn evaluate_risks_with(
 ) -> Vec<RiskScore> {
     let wet = (inputs.mean_moisture - 75.0) / 20.0;
     let dry = -(inputs.mean_moisture - 45.0) / 25.0;
-    let mut risks = vec![
+    let ph_risk = inputs.mean_ph.map(|ph| {
+        let deviation = (cfg.ph_ideal_min - ph).max(ph - cfg.ph_ideal_max).max(0.0);
+        make_score(RiskKind::PhShift, deviation / cfg.ph_scale, confidence)
+    });
+    let ec_risk = inputs.mean_ec.map(|ec| {
+        let excess = (ec - cfg.ec_ideal_max).max(0.0);
+        make_score(RiskKind::EcAnomaly, excess / cfg.ec_scale, confidence)
+    });
+    [
         make_score(RiskKind::Waterlogging, wet, confidence),
         make_score(RiskKind::Dryness, dry, confidence),
-    ];
-
-    if let Some(ph) = inputs.mean_ph {
-        let deviation = (cfg.ph_ideal_min - ph).max(ph - cfg.ph_ideal_max).max(0.0);
-        risks.push(make_score(
-            RiskKind::PhShift,
-            deviation / cfg.ph_scale,
-            confidence,
-        ));
-    }
-    if let Some(ec) = inputs.mean_ec {
-        let excess = (ec - cfg.ec_ideal_max).max(0.0);
-        risks.push(make_score(
-            RiskKind::EcAnomaly,
-            excess / cfg.ec_scale,
-            confidence,
-        ));
-    }
-    risks
+    ]
+    .into_iter()
+    .chain(ph_risk)
+    .chain(ec_risk)
+    .collect()
 }
 
 /// Skor risiko lengkap dengan ambang bawaan.
@@ -375,8 +381,15 @@ mod tests {
 
     #[test]
     fn short_moisture_spike_is_not_waterlogging() {
-        let mut v = vec![(60.0, 4.0, 0.5); 6];
-        v[2] = (95.0, 4.0, 0.5);
+        let v: Vec<(f32, f32, f32)> = (0..6)
+            .map(|i| {
+                if i == 2 {
+                    (95.0, 4.0, 0.5)
+                } else {
+                    (60.0, 4.0, 0.5)
+                }
+            })
+            .collect();
         assert!(detect_waterlogging(&window(&v), &WaterloggingConfig::default()).is_empty());
     }
 
