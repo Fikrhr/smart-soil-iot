@@ -147,6 +147,7 @@ async fn dashboard_and_assets_are_served() {
         "/js/api.js",
         "/js/charts.js",
         "/js/expert.js",
+        "/js/plugins.js",
     ] {
         assert_eq!(
             call(addr, "GET", path, &[], "").await.0,

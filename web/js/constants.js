@@ -34,6 +34,31 @@ export const PARAM = Object.freeze({
 
 export const PARAM_KEYS = Object.freeze(Object.keys(PARAM));
 
+export const M4_PARAM_ORDER = Object.freeze(["moisture", "ph", "ec", "temperature", "npk"]);
+
+export const M4_PARAM = Object.freeze({
+  moisture: Object.freeze({
+    label: "Kelembapan", unit: "%", slopeUnit: "%/jam", dec: 1, field: "moisture_pct",
+    min: 20, max: 100, warnLow: 45, warnHigh: 75, badLow: 25, badHigh: 85,
+  }),
+  ph: Object.freeze({
+    label: "pH Tanah", unit: "", slopeUnit: "pH/jam", dec: 2, field: "ph",
+    min: 2.5, max: 7.0, warnLow: 3.5, warnHigh: 5.5, badLow: 3.0, badHigh: 6.5,
+  }),
+  ec: Object.freeze({
+    label: "EC Tanah", unit: "mS/cm", slopeUnit: "mS/cm/jam", dec: 2, field: "ec_ms_cm",
+    min: 0.0, max: 3.5, warnLow: null, warnHigh: 1.5, badLow: null, badHigh: 3.0,
+  }),
+  temperature: Object.freeze({
+    label: "Suhu Tanah", unit: "\u00b0C", slopeUnit: "\u00b0C/jam", dec: 1, field: "temperature_c",
+    min: 18, max: 40, warnLow: null, warnHigh: 32, badLow: null, badHigh: 36,
+  }),
+  npk: Object.freeze({
+    label: "NPK Tanah", unit: "%", slopeUnit: "%/jam", dec: 1, field: "npk_pct",
+    min: 0, max: 100, warnLow: 33.3, warnHigh: 66.6, badLow: 15, badHigh: 85,
+  }),
+});
+
 export const MAX_RANGE_DAYS = 366;
 export const MAX_RANGE_MS = MAX_RANGE_DAYS * 24 * 3600 * 1000;
 export const DEFAULT_RANGE_HOURS = 24;
@@ -51,6 +76,13 @@ export const RANGE_PRESETS = Object.freeze([
   Object.freeze({ key: "90d", label: "90 Hari", hours: 90 * 24 }),
   Object.freeze({ key: "1y", label: "1 Tahun", hours: 365 * 24 }),
   Object.freeze({ key: "custom", label: "Kustom", hours: null }),
+]);
+
+export const ALERT_PRESETS = Object.freeze([
+  Object.freeze({ key: "24h", label: "24J", hours: 24 }),
+  Object.freeze({ key: "7d", label: "7H", hours: 7 * 24 }),
+  Object.freeze({ key: "30d", label: "30H", hours: 30 * 24 }),
+  Object.freeze({ key: "1y", label: "1T", hours: 365 * 24 }),
 ]);
 
 export const TAB_GROUPS = Object.freeze([
@@ -122,6 +154,12 @@ export const TABS = Object.freeze([
     group: "analytics",
     label: "Peringatan",
     icon: "M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0",
+  }),
+  Object.freeze({
+    key: "plugins",
+    group: "manage",
+    label: "Plugin Manager",
+    icon: "M12 2v4m-5 2h10l1 5a5 5 0 0 1-4 4.9V22h-4v-4.1A5 5 0 0 1 6 13l1-5z",
   }),
   Object.freeze({
     key: "perangkat_m2",
