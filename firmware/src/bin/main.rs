@@ -267,9 +267,10 @@ fn main() -> ! {
     esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: 64 * 1024);
     esp_alloc::heap_allocator!(size: 36 * 1024);
 
-    // Mulai penjadwal preemptive `esp-rtos` sebelum menginisialisasi peripheral Wi-Fi.
-    let timg0 = TimerGroup::new(peripherals.TIMG0);
-    esp_rtos::start(timg0.timer0, peripherals.FROM_CPU_INTR0);
+    // Mulai penjadwal preemptive `esp-rtos` pada TIMG1 agar TIMG0 (basis LACT `Instant::now()`)
+    // tetap terisolasi penuh untuk pewaktuan mikrodetik 1-Wire DS18B20.
+    let timg1 = TimerGroup::new(peripherals.TIMG1);
+    esp_rtos::start(timg1.timer0, peripherals.FROM_CPU_INTR0);
 
     let rng = Rng::new();
     let seed = ((rng.random() as u64) << 32) | (rng.random() as u64);
