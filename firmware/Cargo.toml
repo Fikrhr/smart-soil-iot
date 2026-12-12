@@ -36,13 +36,20 @@ esp-println = { version = "0.18.0", features = ["esp32", "log-04"] }
 # For fine tuning these settings, please refer to https://doc.rust-lang.org/cargo/reference/profiles.html
 [profile.dev]
 # The default debug profile is too slow and too big for resource-constrained devices.
-# Wi-Fi stack membutuhkan optimasi minimal opt-level = 2/3 agar handshake tidak gagal.
+# Always build with some optimizations enabled.
+opt-level = "s"
+
+[profile.dev.package.esp-radio]
+# Wi-Fi radio blobs membutuhkan opt-level 2 atau 3 sesuai dokumentasi resmi esp-radio.
 opt-level = 3
 
 [profile.release]
 codegen-units = 1     # LLVM can perform better optimizations using a single thread
 debug         = 2     # prefer slower builds but better debugging experience
 lto           = 'fat'
-opt-level     = 3
+opt-level     = "s"
+
+[profile.release.package.esp-radio]
+opt-level = 3
 
 [workspace]

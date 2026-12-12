@@ -102,9 +102,11 @@ impl<'d> Ds18b20Sensor<'d> {
     fn reset(&mut self) -> bool {
         self.pin.set_low();
         delay_us(480);
-        self.pin.set_high();
-        delay_us(70);
-        let present = self.pin.is_low();
+        let present = critical_section::with(|_| {
+            self.pin.set_high();
+            delay_us(70);
+            self.pin.is_low()
+        });
         delay_us(410);
         present
     }
@@ -112,7 +114,7 @@ impl<'d> Ds18b20Sensor<'d> {
     /// Menulis 1 bit pada bus 1-Wire (slot `6/64 µs` untuk bit `1`, `60/10 µs` untuk bit `0`).
     ///
     /// Dibungkus `critical_section::with` agar interupsi `esp-rtos` / Wi-Fi tidak menggeser
-    /// pewaktuan mikrodetik selama transaksi satu bit (~70 µs).
+    /// pewaktuan mikrodetik selama transaksi satu bit (~70 µs, Datasheet DS18B20).
     fn write_bit(&mut self, bit: bool) {
         critical_section::with(|_| {
             if bit {
