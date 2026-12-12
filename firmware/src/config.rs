@@ -146,6 +146,14 @@ pub const DEVICE_ID: &str = match option_env!("DEVICE_ID") {
 /// Batas waktu koneksi awal Wi-Fi & perolehan DHCP saat booting (`8 detik`).
 pub const WIFI_CONNECT_TIMEOUT_MS: u64 = 8_000;
 
-/// Batas waktu transaksi HTTP POST per snapshot (`2 detik`) agar selesai di dalam fase
-/// `Cooldown` (`3 detik`) tanpa mengganggu jadwal siklus pengukuran berikutnya.
-pub const HTTP_POST_TIMEOUT_MS: u64 = 2_000;
+/// Batas waktu transaksi HTTP POST per snapshot (`5 detik`) agar tetap andal pada kondisi
+/// sinyal Wi-Fi lemah tanpa memblokir loop sensor secara permanen.
+///
+/// Referensi:
+/// - **RFC 6298 Section 2.1 & 5.5** (*Computing TCP's Retransmission Timer*): RTO awal TCP
+///   baku adalah `1 detik` dengan *exponential backoff* (`1 s + 2 s = 3 s` untuk 2 kali
+///   retransmisi paket hilang). Batas `5_000 ms` memberi margin aman untuk menyelesaikan
+///   ARP + *3-way handshake* TCP + respons HTTP pada sinyal Wi-Fi fluktuatif.
+/// - **Espressif ESP-IDF `esp_http_client`**: menggunakan nilai bawaan `timeout_ms = 5000`
+///   (`5 detik`) sebagai standar batas waktu transaksi HTTP pada perangkat ESP32.
+pub const HTTP_POST_TIMEOUT_MS: u64 = 5_000;
