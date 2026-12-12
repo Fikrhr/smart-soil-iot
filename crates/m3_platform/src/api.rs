@@ -34,6 +34,7 @@ const JS_PURE: &str = include_str!("../../../web/js/pure.js");
 const JS_API: &str = include_str!("../../../web/js/api.js");
 const JS_CHARTS: &str = include_str!("../../../web/js/charts.js");
 const JS_EXPERT: &str = include_str!("../../../web/js/expert.js");
+const JS_PLUGINS: &str = include_str!("../../../web/js/plugins.js");
 
 const DEFAULT_EXPECTED_SECS: i64 = 600;
 const MAX_RANGE_HOURS: i64 = 24 * 366;
@@ -169,6 +170,7 @@ async fn js_module(Path(file): Path<String>) -> Response {
         "api.js" => JS_API,
         "charts.js" => JS_CHARTS,
         "expert.js" => JS_EXPERT,
+        "plugins.js" => JS_PLUGINS,
         _ => return StatusCode::NOT_FOUND.into_response(),
     };
     (

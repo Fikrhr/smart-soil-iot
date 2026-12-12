@@ -2,8 +2,8 @@ use async_trait::async_trait;
 use chrono::{DateTime, TimeZone, Utc};
 use sea_orm::sea_query::OnConflict;
 use sea_orm::{
-    ActiveValue::NotSet, ColumnTrait, ConnectionTrait, Database, DatabaseConnection, DbErr,
-    EntityTrait, QueryFilter, QueryOrder, Schema, Set,
+    ActiveValue::NotSet, ColumnTrait, ConnectOptions, ConnectionTrait, Database,
+    DatabaseConnection, DbErr, EntityTrait, QueryFilter, QueryOrder, Schema, Set,
 };
 use soil_contracts::reading::NutrientCategory;
 use soil_contracts::{
@@ -158,15 +158,27 @@ impl OrmPlatform {
     /// Membuka koneksi ke PostgreSQL (mis. `postgres://postgres:pass@localhost:5432/smart_soil`)
     /// atau SQLite (`sqlite::memory:`), lalu menyiapkan tabel otomatis lewat ORM Schema.
     pub async fn connect(database_url: &str) -> Result<Self> {
-        let db = Database::connect(database_url).await.map_err(db_err)?;
+        Self::connect_with_options(ConnectOptions::new(database_url.to_owned())).await
+    }
+
+    async fn connect_with_options(options: ConnectOptions) -> Result<Self> {
+        let db = Database::connect(options).await.map_err(db_err)?;
         let platform = Self { db };
         platform.ensure_schema().await?;
         Ok(platform)
     }
 
     /// Database sementara di RAM (SQLite in-memory lewat SeaORM), khusus untuk tes dan demo offline.
+    /// Pool dikunci 1 koneksi berumur panjang agar tabel :memory: tidak terhapus saat pool recycle.
     pub async fn open_in_memory() -> Result<Self> {
-        Self::connect("sqlite::memory:").await
+        let never_recycle = std::time::Duration::from_secs(365 * 24 * 3600);
+        let mut options = ConnectOptions::new("sqlite::memory:".to_owned());
+        options
+            .max_connections(1)
+            .min_connections(1)
+            .max_lifetime(never_recycle)
+            .idle_timeout(never_recycle);
+        Self::connect_with_options(options).await
     }
 
     async fn ensure_schema(&self) -> Result<()> {

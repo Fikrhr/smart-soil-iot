@@ -2,6 +2,7 @@
 
 import {
   ALERT_LEVEL,
+  M4_PARAM,
   NPK_CAT,
   PARAM,
   QUALITY_LABEL,
@@ -53,6 +54,31 @@ export function formatDateTime(iso) {
     day: "2-digit", month: "short", year: "numeric",
     hour: "2-digit", minute: "2-digit",
   });
+}
+
+export function formatClockWita(date) {
+  const d = date instanceof Date ? date : new Date(date || Date.now());
+  if (Number.isNaN(d.getTime())) return "--:--:-- WITA";
+  try {
+    const parts = new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Asia/Makassar",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    }).format(d);
+    return parts + " WITA";
+  } catch (_) {
+    const pad = function (v) { return String(v).padStart(2, "0"); };
+    return pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds()) + " WITA";
+  }
+}
+
+export function formatParamRange(key, low, high) {
+  if (!isNum(low) || !isNum(high)) return "";
+  const cfg = PARAM[key];
+  const dec = cfg ? cfg.dec : 1;
+  return formatNumber(low, dec) + "\u2013" + formatNumber(high, dec);
 }
 
 export function toInputValue(date) {
@@ -138,6 +164,30 @@ export function localizeText(text) {
 export function localizeAlertMessage(msg) {
   if (!msg) return "";
   return localizeText(String(msg).replace(/waterlogging/gi, "genangan air"));
+}
+
+export function localizeExpertText(text) {
+  if (!text) return "";
+  return String(text)
+    .replace(/\bwaterlogging\b/gi, "genangan")
+    .replace(/\bdryness\b/gi, "kekeringan")
+    .replace(/\bph_shift\b/gi, "pergeseran pH")
+    .replace(/\bec_anomaly\b/gi, "anomali EC")
+    .replace(/=\s*Low\b/gi, " Rendah")
+    .replace(/=\s*Medium\b/gi, " Sedang")
+    .replace(/=\s*High\b/gi, " Tinggi")
+    .replace(/=\s*Critical\b/gi, " Kritis")
+    .replace(/\(Low\)/gi, "(Rendah)")
+    .replace(/\(Medium\)/gi, "(Sedang)")
+    .replace(/\(High\)/gi, "(Tinggi)")
+    .replace(/\(Critical\)/gi, "(Kritis)");
+}
+
+export function parseTabFromHash(hash, allowedKeys) {
+  const clean = String(hash || "").replace(/^#\/?/, "").split("?")[0].trim();
+  if (!clean) return "";
+  if (Array.isArray(allowedKeys) && allowedKeys.indexOf(clean) === -1) return "";
+  return clean;
 }
 
 export function friendlyErrorMessage(status, fallback) {
@@ -257,4 +307,49 @@ export function scoreColor(pct) {
   if (pct < 40) return "#dc2626";
   if (pct < 70) return "#d97706";
   return "#16a34a";
+}
+
+export function parseKvInputs(inputs) {
+  const kv = {};
+  (Array.isArray(inputs) ? inputs : []).forEach(function (entry) {
+    const idx = String(entry).indexOf("=");
+    if (idx > 0) {
+      kv[entry.slice(0, idx).trim()] = entry.slice(idx + 1).trim();
+    }
+  });
+  return kv;
+}
+
+export function classifyM4Cell(key, val) {
+  const cfg = M4_PARAM[key];
+  if (!cfg || !isNum(val)) return "";
+  if ((cfg.badHigh != null && val >= cfg.badHigh) || (cfg.badLow != null && val <= cfg.badLow)) {
+    return "cell-bad";
+  }
+  if ((cfg.warnHigh != null && val >= cfg.warnHigh) || (cfg.warnLow != null && val <= cfg.warnLow)) {
+    return "cell-warn";
+  }
+  return "";
+}
+
+export function m4RiskSeverityClass(score) {
+  if (!isNum(score) || score <= 0) return "";
+  if (score >= 0.6) return "bad";
+  if (score >= 0.3) return "warn";
+  return "";
+}
+
+export function directionArrowText(dir) {
+  if (dir === "rising") return "\u25b2 Naik";
+  if (dir === "falling") return "\u25bc Turun";
+  return "Stabil";
+}
+
+export function formatEChartsAxisTime(ms, spanHours) {
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return "";
+  if (spanHours <= 48) {
+    return d.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" });
+  }
+  return d.toLocaleDateString("id-ID", { day: "2-digit", month: "short" });
 }

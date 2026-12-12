@@ -4,12 +4,15 @@
  */
 
 import {
+  ALERT_PRESETS,
   ALERT_RANGE_DAYS,
   DEFAULT_RANGE_HOURS,
   DEV_COLORS,
   EMPTY_HEALTH,
   LIVE_INTERVAL_MS,
   LIVE_KEY,
+  M4_PARAM,
+  M4_PARAM_ORDER,
   MAX_RANGE_DAYS,
   MAX_RANGE_MS,
   PARAM,
@@ -28,13 +31,17 @@ import {
   axisLabel,
   clampPct,
   classifyLevel,
+  classifyM4Cell,
   computePresetWindow,
   describeTrend,
+  directionArrowText,
   formatArea,
+  formatClockWita,
   formatCoord,
   formatDateTime,
   formatInterval,
   formatNumber,
+  formatParamRange,
   formatPlantLabel,
   formatSigned,
   formatValue,
@@ -42,9 +49,13 @@ import {
   healthReasonText,
   isNum,
   localizeAlertMessage,
+  localizeExpertText,
   localizeText,
+  m4RiskSeverityClass,
   npkMeta,
   parseInputDate,
+  parseKvInputs,
+  parseTabFromHash,
   qualityMeta,
   scoreColor,
   shortId,
@@ -62,8 +73,13 @@ import {
   saveStoredSession,
 } from "./js/api.js";
 
-import { createCompareChart, createHistoryChart } from "./js/charts.js";
+import {
+  createCompareChart,
+  createHistoryChart,
+  renderForecastFanChart,
+} from "./js/charts.js";
 import { createExpertData, expertComputed, expertMethods } from "./js/expert.js";
+import { createPluginsData, pluginsMethods } from "./js/plugins.js";
 
 const prefs = initPreferences();
 
@@ -132,14 +148,21 @@ if (!window.Vue) {
           analysisData: null,
           forecastData: null,
           prescriptionData: null,
+          analysisSeries: null,
+          analysisChartParam: "moisture",
+          analysisChartMode: "combined",
           selectedHorizon: "all",
           analysisError: "",
           analysisErrorDetail: "",
           forecastError: "",
           prescriptionError: "",
           analysisLoading: false,
+          m4ParamOrder: M4_PARAM_ORDER,
+          m4Param: M4_PARAM,
           anomalyParamFilter: "all",
           anomalySeverityFilter: "all",
+          alertPreset: "1y",
+          alertPresets: ALERT_PRESETS,
           alertLevelFilter: "all",
           alertDeviceFilter: "all",
           alertFromInput: toInputValue(alertStart),
@@ -152,6 +175,7 @@ if (!window.Vue) {
           error: "",
           errorDetail: "",
           updatedAt: "",
+          liveClock: formatClockWita(now),
           liveEnabled: prefs.live,
           theme: prefs.theme,
           param: PARAM,
@@ -161,7 +185,8 @@ if (!window.Vue) {
           SUSPECT_LIMIT: SUSPECT_LIMIT,
           UNUSABLE_LIMIT: UNUSABLE_LIMIT,
         },
-        createExpertData()
+        createExpertData(),
+        createPluginsData()
       );
     },
 
@@ -360,6 +385,30 @@ if (!window.Vue) {
           });
           return rows.slice().sort(function (a, b) { return Date.parse(b.ts) - Date.parse(a.ts); });
         },
+        activeAlertCounts: function () {
+          let critical = 0;
+          let warning = 0;
+          (this.alerts || []).forEach(function (a) {
+            if (a.level === "critical") critical += 1;
+            else if (a.level === "warning") warning += 1;
+          });
+          return { critical: critical, warning: warning, total: critical + warning };
+        },
+        fleetSummary: function () {
+          const total = this.statusRows.length;
+          const online = this.statusCounts.online || 0;
+          const offline = this.statusCounts.offline || 0;
+          const stale = this.statusCounts.stale || 0;
+          const alerts = this.activeAlertCounts;
+          return {
+            total: total,
+            online: online,
+            offline: offline,
+            stale: stale,
+            critical: alerts.critical,
+            warning: alerts.warning,
+          };
+        },
         statusRows: function () {
           const self = this;
           return this.devices.map(function (device) {
@@ -541,6 +590,20 @@ if (!window.Vue) {
           if (this.selectedHorizon === "all") return null;
           return list.find((h) => h.horizon_hours === this.selectedHorizon) || list[0] || null;
         },
+        forecastSqi24h: function () {
+          const list = this.forecastData && Array.isArray(this.forecastData.horizons)
+            ? this.forecastData.horizons : [];
+          if (!list.length) return null;
+          const h24 = list.find((h) => h.horizon_hours === 24) || list[list.length - 1];
+          if (!h24 || !h24.predicted_sqi || !isNum(h24.predicted_sqi.score)) return null;
+          const scorePct = clampPct(h24.predicted_sqi.score);
+          return {
+            horizonHours: h24.horizon_hours,
+            scorePct: scorePct,
+            scoreText: formatNumber(h24.predicted_sqi.score, 0),
+            meta: this.sqiMeta(h24.predicted_sqi.category),
+          };
+        },
         trendRows: function () {
           const data = this.analysisData;
           const trends = data && Array.isArray(data.trends) ? data.trends : [];
@@ -573,6 +636,168 @@ if (!window.Vue) {
               return Date.parse(b.ts) - Date.parse(a.ts);
             });
         },
+        m4ExecKpi: function () {
+          const a = this.analysisData;
+          if (!a) return null;
+          const rx = this.prescriptionData;
+          const kv = parseKvInputs(a.provenance && a.provenance.inputs);
+          const sqiRaw = kv.sqi_score != null ? parseFloat(kv.sqi_score) : NaN;
+          const sqiMeta = this.sqiMeta(kv.sqi_category);
+
+          const risks = Array.isArray(a.risks) ? a.risks : [];
+          const peak = risks.reduce(function (best, cur) {
+            return !best || cur.score > best.score ? cur : best;
+          }, null);
+          const peakPctVal = peak ? this.pct(peak.score) : 0;
+          const peakMeta = peak ? this.riskLevelMeta(peak.level) : this.riskLevelMeta("low");
+          const horizons = this.forecastData && Array.isArray(this.forecastData.horizons)
+            ? this.forecastData.horizons : [];
+          const h24 = horizons.length ? horizons[horizons.length - 1] : null;
+          const dom24 = h24 && h24.dominant_risk;
+          let riskNote = "Semua 4 indikator risiko dalam batas aman";
+          if (peakPctVal === 0 && dom24 && dom24.score >= 0.3) {
+            riskNote = "Saat ini aman; proyeksi +" + h24.horizon_hours + "j: " +
+              this.riskLabel(dom24.kind) + " " + this.pct(dom24.score) + "%";
+          } else if (peakPctVal > 0 && peak) {
+            riskNote = "Dominan saat ini: " + this.riskLabel(peak.kind);
+          }
+
+          let dssVal = "Optimal";
+          let dssBadge = { cls: "ok", text: "Sesuai target" };
+          let dssNote = rx
+            ? "Kelembapan " + formatValue("moisture", rx.current_moisture_pct) + " \u00b7 pH " + formatValue("ph", rx.mean_ph)
+            : "Tidak ada tindakan mendesak";
+          if (rx && rx.irrigation) {
+            dssVal = formatNumber(rx.irrigation.water_volume_liters_per_m2, 1) + " L/m\u00b2";
+            dssBadge = { cls: "warn", text: "Perlu irigasi" };
+            dssNote = "Durasi siram " + formatNumber(rx.irrigation.recommended_duration_minutes, 0) +
+              " menit \u00b7 pH " + (rx.amendment ? "perlu penyesuaian" : "optimal");
+          } else if (rx && rx.amendment) {
+            dssVal = formatNumber(rx.amendment.grams_per_m2, 0) + " g/m\u00b2";
+            dssBadge = { cls: "warn", text: "Ameliorasi pH" };
+            dssNote = rx.amendment.action_label + " \u00b7 Irigasi cukup";
+          }
+
+          const confVal = peak ? peak.confidence : (rx ? rx.confidence : 0);
+          const confPct = this.pct(confVal);
+          const agg = kv.aggregation ? kv.aggregation.toUpperCase() : "SMA-3";
+          const anomalyCount = Array.isArray(a.anomalies) ? a.anomalies.length : 0;
+
+          return {
+            sqiVal: isNum(sqiRaw) ? formatNumber(sqiRaw, 0) : "\u2014",
+            sqiBadge: isNum(sqiRaw) ? sqiMeta : { cls: "none", text: "\u2014" },
+            peakPct: peakPctVal,
+            peakBadge: peakMeta,
+            riskNote: riskNote,
+            dssVal: dssVal,
+            dssBadge: dssBadge,
+            dssNote: dssNote,
+            confPct: confPct,
+            sampleCount: a.sample_count,
+            confNote: agg + " \u00b7 " + anomalyCount + " anomali terdeteksi",
+          };
+        },
+        m4ParamStrip: function () {
+          const a = this.analysisData;
+          if (!a) return [];
+          const trendsByParam = {};
+          (a.trends || []).forEach(function (t) { trendsByParam[t.parameter] = t; });
+          const kv = parseKvInputs(a.provenance && a.provenance.inputs);
+          const meanKeyMap = {
+            moisture: "mean_moisture_pct",
+            ph: "mean_ph",
+            ec: "mean_ec_ms_cm",
+            temperature: "mean_temperature_c",
+            npk: "mean_npk_pct",
+          };
+          const horizons = this.forecastData && Array.isArray(this.forecastData.horizons)
+            ? this.forecastData.horizons : [];
+          const h0 = horizons.length && Array.isArray(horizons[0].parameters) ? horizons[0].parameters : [];
+          const baseByParam = {};
+          h0.forEach(function (p) { baseByParam[p.parameter] = p.baseline_value; });
+          const latest = this.selectedLatest;
+
+          return M4_PARAM_ORDER.map((key) => {
+            const cfg = M4_PARAM[key];
+            const t = trendsByParam[key];
+            let val = isNum(baseByParam[key]) ? baseByParam[key] : NaN;
+            if (!isNum(val) && kv[meanKeyMap[key]] != null) {
+              val = parseFloat(kv[meanKeyMap[key]]);
+            }
+            if (!isNum(val) && latest && cfg && isNum(latest[cfg.field])) {
+              val = latest[cfg.field];
+            }
+            const cellCls = classifyM4Cell(key, val);
+            const dotCls = cellCls === "cell-bad" ? "bad" : (cellCls === "cell-warn" ? "warn" : "");
+            return {
+              key: key,
+              label: cfg.label,
+              valText: isNum(val) ? formatValue(key, val) : "\u2014",
+              cellCls: cellCls,
+              dotCls: dotCls,
+              dirText: t ? directionArrowText(t.direction) : "Stabil",
+              slopeText: t ? formatSigned(t.slope_per_hour, 3) + " " + cfg.slopeUnit : "\u2014",
+            };
+          });
+        },
+        m4MatrixRows: function () {
+          const rep = this.forecastData;
+          const horizons = rep && Array.isArray(rep.horizons) ? rep.horizons : [];
+          if (!horizons.length) return [];
+          return M4_PARAM_ORDER.map((key) => {
+            const cfg = M4_PARAM[key];
+            const hCells = horizons.map((h) => (h.parameters || []).find((p) => p.parameter === key) || null);
+            const first = hCells.find(Boolean);
+            return {
+              key: key,
+              label: cfg.label,
+              unit: cfg.unit,
+              baselineText: first ? formatNumber(first.baseline_value, cfg.dec) : "\u2014",
+              slopeText: first ? formatSigned(first.slope_per_hour, 3) : "\u2014",
+              cells: hCells.map((p) => {
+                if (!p) return { empty: true };
+                return {
+                  empty: false,
+                  cls: classifyM4Cell(key, p.predicted_value),
+                  valText: formatNumber(p.predicted_value, cfg.dec),
+                  rangeText: formatNumber(p.lower_bound, cfg.dec) + "\u2013" + formatNumber(p.upper_bound, cfg.dec),
+                };
+              }),
+            };
+          });
+        },
+        m4HorizonSummary: function () {
+          const rep = this.forecastData;
+          const horizons = rep && Array.isArray(rep.horizons) ? rep.horizons : [];
+          return horizons.map((h) => {
+            const dom = h.dominant_risk;
+            const domScore = dom ? dom.score : 0;
+            const rCls = m4RiskSeverityClass(domScore);
+            return {
+              horizonHours: h.horizon_hours,
+              sqiText: h.predicted_sqi ? "SQI " + Math.round(h.predicted_sqi.score) : "\u2014",
+              riskText: dom && domScore > 0 ? this.riskLabel(dom.kind) + " " + this.pct(domScore) + "%" : "Aman 0%",
+              riskCls: rCls,
+              confPct: this.pct(h.confidence),
+            };
+          });
+        },
+        m4ProvenanceCols: function () {
+          return [
+            {
+              key: "analysis",
+              title: "Analisis & Risiko (Pipeline M4)",
+              prov: this.analysisData ? this.analysisData.provenance : null,
+              extraConf: null,
+            },
+            {
+              key: "prescription",
+              title: "Rekomendasi Tindakan (DSS M4)",
+              prov: this.prescriptionData ? this.prescriptionData.provenance : null,
+              extraConf: this.prescriptionData ? this.prescriptionData.confidence : null,
+            },
+          ];
+        },
       },
       expertComputed
     ),
@@ -595,10 +820,15 @@ if (!window.Vue) {
         document.body.classList.toggle("no-scroll", open);
       },
       tab: function (value) {
+        const targetHash = "#/" + value;
+        if (window.location.hash !== targetHash) {
+          window.location.hash = targetHash;
+        }
         if (value === "detail" && !this._openingDevice) this.loadDetail();
         if (value === "banding") this.loadCompare();
         if (value === "analisis") this.loadAnalysis();
         if (value === "pakar") this.loadExpertAll();
+        if (value === "plugins") this.loadPlugins();
         this.$nextTick(() => this.renderActiveChart());
       },
       detailSeries: function () {
@@ -616,6 +846,7 @@ if (!window.Vue) {
       this._openingDevice = false;
       this._historyChart = null;
       this._compareChart = null;
+      this._forecastChart = null;
     },
 
     mounted: function () {
@@ -631,9 +862,24 @@ if (!window.Vue) {
         this._resizeTimer = setTimeout(() => {
           if (this.tab === "detail" || this.tab === "banding") {
             this.renderActiveChart();
+          } else if (this.tab === "analisis" && this._forecastChart) {
+            this._forecastChart.resize();
           }
         }, 160);
       };
+      const initialTab = parseTabFromHash(
+        window.location.hash,
+        TABS.map(function (t) { return t.key; })
+      );
+      if (initialTab) this.tab = initialTab;
+      this._onHashChange = () => {
+        const keys = this.visibleTabs.map(function (t) { return t.key; });
+        const next = parseTabFromHash(window.location.hash, keys);
+        if (next && next !== this.tab) this.tab = next;
+      };
+      this._clockTimer = setInterval(() => {
+        this.liveClock = formatClockWita(new Date());
+      }, 1000);
       this._liveTimer = null;
       this._onVisibilityChange = () => {
         if (!document.hidden && this.liveEnabled && this.authUser && this.authToken) {
@@ -643,13 +889,14 @@ if (!window.Vue) {
       document.addEventListener("keydown", this._onKeydown);
       document.addEventListener("visibilitychange", this._onVisibilityChange);
       window.addEventListener("resize", this._onResize);
+      window.addEventListener("hashchange", this._onHashChange);
       this.syncLiveTimer();
       if (this.authToken && this.authUser) {
         this.loadAll();
       } else {
-        fetch("/api/state")
+        fetch("/api/v1/devices")
           .then((res) => {
-            if (res.status === 404) {
+            if (res.ok) {
               this.demoAvailable = true;
               this.enterDemoMode();
             }
@@ -662,12 +909,18 @@ if (!window.Vue) {
       document.removeEventListener("keydown", this._onKeydown);
       document.removeEventListener("visibilitychange", this._onVisibilityChange);
       window.removeEventListener("resize", this._onResize);
+      window.removeEventListener("hashchange", this._onHashChange);
       if (this._resizeTimer) clearTimeout(this._resizeTimer);
       if (this._m2ToastTimer) clearTimeout(this._m2ToastTimer);
       if (this._liveTimer) clearInterval(this._liveTimer);
+      if (this._clockTimer) clearInterval(this._clockTimer);
       document.body.classList.remove("no-scroll");
       if (this._historyChart) this._historyChart.destroy();
       if (this._compareChart) this._compareChart.destroy();
+      if (this._forecastChart) {
+        this._forecastChart.dispose();
+        this._forecastChart = null;
+      }
     },
 
     methods: Object.assign(
@@ -725,7 +978,10 @@ if (!window.Vue) {
           this.loginNotice = "";
           this.authToken = "demo";
           this.authUser = { username: "Mode Demo", role: "Viewer" };
-          this.tab = "ringkasan";
+          const allowed = this.visibleTabs.map(function (t) { return t.key; });
+          const hashed = parseTabFromHash(window.location.hash, allowed);
+          this.tab = hashed || "ringkasan";
+          window.location.hash = "#/" + this.tab;
           this.loadAll();
         },
         login: async function () {
@@ -927,6 +1183,16 @@ if (!window.Vue) {
             onConfirm: () => this.runM2Action("/api/users/delete", { username: u.username }),
           };
         },
+        selectAlertPreset: function (key) {
+          const found = ALERT_PRESETS.find(function (p) { return p.key === key; });
+          if (!found) return;
+          this.alertPreset = key;
+          const now = new Date();
+          const start = new Date(now.getTime() - found.hours * 3600000);
+          this.maxDateTime = toInputValue(now);
+          this.alertFromInput = toInputValue(start);
+          this.alertToInput = toInputValue(now);
+        },
         selectRangePreset: function (key) {
           this.rangePreset = key;
           if (key === "custom") {
@@ -1038,6 +1304,7 @@ if (!window.Vue) {
             if (this.tab === "banding" && devices.length) await this.loadCompare({ silent: silent });
             if (this.tab === "analisis" && devices.length) await this.loadAnalysis({ silent: silent });
             if (this.tab === "pakar" && this.expertSubTab === "overview") await this.loadExpertOverview(silent);
+            if (this.tab === "plugins") await this.loadPlugins(silent);
           } catch (error) {
             if (error && error.status === 401) {
               await this.logout(true, "Sesi Anda telah berakhir. Silakan masuk kembali.");
@@ -1170,6 +1437,7 @@ if (!window.Vue) {
             this.analysisData = null;
             this.forecastData = null;
             this.prescriptionData = null;
+            this.analysisSeries = null;
             return;
           }
           if (!silent) {
@@ -1182,6 +1450,9 @@ if (!window.Vue) {
           }
           const qs = "?from=" + encodeURIComponent(this.rangeFrom) +
             "&to=" + encodeURIComponent(this.rangeTo);
+          const seriesQs = "?param=" + encodeURIComponent(this.analysisChartParam) +
+            "&from=" + encodeURIComponent(this.rangeFrom) +
+            "&to=" + encodeURIComponent(this.rangeTo);
           const base = "/api/v1/devices/" + encodeURIComponent(this.selectedDeviceId);
           const tok = this.authToken;
           try {
@@ -1189,6 +1460,7 @@ if (!window.Vue) {
               fetchJson(base + "/analysis" + qs, false, tok),
               fetchJson(base + "/forecast" + qs, true, tok),
               fetchJson(base + "/prescription" + qs, true, tok),
+              fetchJson(base + "/series" + seriesQs, true, tok),
             ]);
             if (settled[0].status === "rejected") throw settled[0].reason;
             this.analysisData = settled[0].value;
@@ -1208,11 +1480,17 @@ if (!window.Vue) {
               const pErr = settled[2].reason;
               this.prescriptionError = (pErr && (pErr.userMessage || pErr.message)) || "Rekomendasi sementara tidak tersedia.";
             }
+            if (settled[3].status === "fulfilled") {
+              this.analysisSeries = settled[3].value;
+            } else if (!silent) {
+              this.analysisSeries = null;
+            }
           } catch (error) {
             if (!silent) {
               this.analysisData = null;
               this.forecastData = null;
               this.prescriptionData = null;
+              this.analysisSeries = null;
               this.analysisError = (error && (error.userMessage || error.message)) || "Gagal memuat hasil analisis tanah.";
               this.analysisErrorDetail = (error && error.technicalDetail) || "";
             }
@@ -1221,7 +1499,37 @@ if (!window.Vue) {
               this.analysisLoading = false;
               this.endBusy();
             }
+            this.scheduleRender();
           }
+        },
+        loadAnalysisSeriesOnly: async function () {
+          if (!this.selectedDeviceId || !this.authToken) {
+            this.analysisSeries = null;
+            return;
+          }
+          const qs = "?param=" + encodeURIComponent(this.analysisChartParam) +
+            "&from=" + encodeURIComponent(this.rangeFrom) +
+            "&to=" + encodeURIComponent(this.rangeTo);
+          try {
+            this.analysisSeries = await fetchJson(
+              "/api/v1/devices/" + encodeURIComponent(this.selectedDeviceId) + "/series" + qs,
+              true,
+              this.authToken
+            );
+          } catch (_) {
+            this.analysisSeries = null;
+          } finally {
+            this.scheduleRender();
+          }
+        },
+        setAnalysisChartParam: function (key) {
+          if (this.analysisChartParam === key) return;
+          this.analysisChartParam = key;
+          this.loadAnalysisSeriesOnly();
+        },
+        setAnalysisChartMode: function (mode) {
+          this.analysisChartMode = mode;
+          this.scheduleRender();
         },
 
         sqiMeta: function (category) {
@@ -1254,6 +1562,17 @@ if (!window.Vue) {
           };
           return map[level] || { cls: "info", text: String(level || "-"), color: "#2563eb" };
         },
+        dominantRiskMeta: function (risk) {
+          if (!risk) return { text: "Tidak ada risiko dominan", cls: "none", empty: true };
+          const scorePct = this.pct(risk.score);
+          if (scorePct <= 0) return { text: "Tidak ada risiko dominan", cls: "none", empty: true };
+          const label = this.riskLabel(risk.kind) + " " + scorePct + "%";
+          if (scorePct >= 60) return { text: label, cls: "bad", empty: false };
+          if (scorePct >= 30) return { text: label, cls: "warn", empty: false };
+          return { text: label, cls: "none", empty: false };
+        },
+        formatParamRange: formatParamRange,
+        localizeExpertText: localizeExpertText,
         slopeUnit: function (key) {
           const units = {
             moisture: "%/jam",
@@ -1339,6 +1658,23 @@ if (!window.Vue) {
         renderActiveChart: function () {
           if (this.tab === "detail") this.renderHistoryChart();
           else if (this.tab === "banding") this.renderCompareChart();
+          else if (this.tab === "analisis") this.renderForecastFanChartView();
+        },
+        renderForecastFanChartView: function () {
+          const el = this.$refs.forecastChart;
+          if (!el || !this.forecastData) return;
+          if (this._forecastChart && this._forecastChart.getDom && this._forecastChart.getDom() !== el) {
+            this._forecastChart.dispose();
+            this._forecastChart = null;
+          }
+          this._forecastChart = renderForecastFanChart(el, this._forecastChart, {
+            forecast: this.forecastData,
+            series: this.analysisSeries,
+            paramKey: this.analysisChartParam,
+            mode: this.analysisChartMode,
+            spanHours: this.rangeInfo.hours,
+            isDark: this.isDark,
+          });
         },
         renderHistoryChart: function () {
           const canvas = this.$refs.historyChart;
@@ -1384,7 +1720,8 @@ if (!window.Vue) {
           });
         },
       },
-      expertMethods
+      expertMethods,
+      pluginsMethods
     ),
   }).mount("#app");
 }
