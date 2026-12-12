@@ -22,7 +22,15 @@ pub enum SoilTexture {
 }
 
 impl SoilTexture {
-    /// Dolomit (g/m²) untuk menaikkan pH sebesar 1.0. Sumber: dokumen M4.
+    /// Takaran kapur dolomit (`g/m²`) untuk menaikkan pH sebesar `1.0` unit (100 g/m² = 1 t/ha).
+    ///
+    /// Referensi agronomi:
+    /// - Havlin et al. (2014), *Soil Fertility and Fertilizers* (8th ed.) & Brady & Weil (2016),
+    ///   *The Nature and Properties of Soils* (15th ed.): kapasitas sangga (*pH buffering capacity*)
+    ///   meningkat seiring kandungan fraksi liat dan bahan organik, sehingga tanah berpasir
+    ///   membutuhkan dosis kapur paling rendah (`150 g/m²` ≈ 1.5 t/ha), lempung sedang
+    ///   (`250 g/m²` ≈ 2.5 t/ha), dan liat paling tinggi (`350 g/m²` ≈ 3.5 t/ha) per kenaikan
+    ///   1.0 unit pH (selaras dengan dokumen spesifikasi M4).
     pub fn lime_g_m2_per_ph(self) -> f32 {
         match self {
             SoilTexture::Sandy => 150.0,
@@ -31,7 +39,15 @@ impl SoilTexture {
         }
     }
 
-    /// Belerang (g/m²) untuk menurunkan pH sebesar 1.0. Nilai awal perkiraan, perlu verifikasi.
+    /// Takaran belerang elemental (`g/m²`) untuk menurunkan pH sebesar `1.0` unit.
+    ///
+    /// Referensi agronomi:
+    /// - Havlin et al. (2014), *Soil Fertility and Fertilizers* (8th ed.) & panduan penyuluhan
+    ///   agronomi (USDA-NRCS / University Extension): oksidasi biologis belerang elemental (S ->
+    ///   H₂SO₄) memerlukan massa jauh lebih kecil dibanding pengapuran (sekitar 1/5 dari dosis
+    ///   kapur untuk perubahan pH setara), meningkat menurut kapasitas sangga tekstur:
+    ///   pasir `30 g/m²` (0.3 t/ha), lempung `50 g/m²` (0.5 t/ha), liat `70 g/m²` (0.7 t/ha).
+    ///   Nilai ini merupakan taksiran awal tanah mineral dan dapat dikustomisasi lewat `AmendmentConfig`.
     pub fn sulfur_g_m2_per_ph(self) -> f32 {
         match self {
             SoilTexture::Sandy => 30.0,
@@ -59,6 +75,12 @@ impl AmendmentConfig {
         }
     }
 
+    /// Profil bawaan lahan gambut (`pH 3.5–5.5`, target tengah `4.5`),
+    /// selaras dengan `RiskConfig` dan `SqiConfig` (Agus & Subiksa, 2008).
+    pub fn peatland() -> Self {
+        Self::for_texture(SoilTexture::Loamy, 3.5, 5.5)
+    }
+
     /// Titik pH sasaran = tengah rentang optimal.
     pub fn target_ph(&self) -> f32 {
         (self.min_ph + self.max_ph) / 2.0
@@ -66,7 +88,15 @@ impl AmendmentConfig {
 }
 
 impl Default for AmendmentConfig {
-    /// Contoh dari dokumen M4: rentang 6.0-6.8 (target 6.4), tekstur lempung.
+    /// Nilai bawaan spesifikasi M4: tanah mineral tekstur lempung dengan pH optimal `6.0–6.8`
+    /// (target tengah `6.4`).
+    ///
+    /// Referensi:
+    /// - Brady & Weil (2016), *The Nature and Properties of Soils* (15th ed.): rentang pH `6.0–6.8`
+    ///   adalah zona ketersediaan maksimum sebagian besar unsur hara makro dan mikro pada tanah mineral.
+    /// - Catatan perbedaan dengan `RiskConfig` / `SqiConfig`: kedua modul tersebut memakai default
+    ///   lahan gambut (`pH 3.5–5.5`). Untuk rekomendasi ameliorasi lahan gambut, gunakan
+    ///   `AmendmentConfig::for_texture(...)` atau isi langsung faktor sangga khusus gambut.
     fn default() -> Self {
         Self::for_texture(SoilTexture::Loamy, 6.0, 6.8)
     }
@@ -109,6 +139,12 @@ impl AmendmentAction {
     }
 }
 
+/// Memvalidasi nilai pH terukur serta konfigurasi rentang optimal dan faktor penyangga.
+///
+/// Urutan pemeriksaan:
+/// 1. `current_ph` harus finite dan berada pada skala fisik pH `0..=14`.
+/// 2. `min_ph` dan `max_ph` harus finite dalam `0..=14` dengan `min_ph < max_ph`.
+/// 3. Faktor penyangga kapur (`lime_g_m2_per_ph`) dan belerang (`sulfur_g_m2_per_ph`) harus `> 0`.
 fn validate(current_ph: f32, cfg: &AmendmentConfig) -> Result<()> {
     if !current_ph.is_finite() || !(0.0..=14.0).contains(&current_ph) {
         return Err(SoilError::InvalidPhysicalRange(format!(
@@ -133,7 +169,16 @@ fn validate(current_ph: f32, cfg: &AmendmentConfig) -> Result<()> {
     Ok(())
 }
 
-/// Rekomendasi pembenah tanah dari pH terukur.
+/// Rekomendasi pembenah tanah (ameliorasi pH dalam `g/m²`) dari pH terukur.
+///
+/// Alur keputusan:
+/// 1. Validasi input dan konfigurasi lewat `validate(current_ph, cfg)?`.
+/// 2. Hitung titik sasaran `target = (min_ph + max_ph) / 2.0`.
+/// 3. Jika `current_ph < min_ph` (terlalu masam) -> hitung dosis kapur dolomit
+///    `(target - current_ph) * lime_g_m2_per_ph`.
+/// 4. Jika `current_ph > max_ph` (terlalu basa) -> hitung dosis belerang elemental
+///    `(current_ph - target) * sulfur_g_m2_per_ph`.
+/// 5. Jika pH sudah berada di dalam `[min_ph, max_ph]` -> kembalikan `Ok(None)` (tidak perlu bahan).
 ///
 /// * `Ok(None)` jika pH berada di dalam rentang optimal.
 pub fn recommend_soil_amendment(

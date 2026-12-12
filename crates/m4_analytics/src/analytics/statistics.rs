@@ -65,6 +65,17 @@ pub fn simple_moving_average(window_size: usize) -> impl Fn(&[f64]) -> Vec<Optio
     }
 }
 
+/// Menghitung satu nilai EMA pada akhir potongan prefiks tanpa state mutable.
+fn ema_prefix(slice: &[f64], alpha: f64) -> Option<f64> {
+    slice.iter().copied().fold(None, |previous, value| {
+        let next = match previous {
+            None => value,
+            Some(prev) => alpha * value + (1.0 - alpha) * prev,
+        };
+        Some(next)
+    })
+}
+
 /// Membuat closure *exponential moving average* (EMA) dengan faktor `alpha`.
 ///
 /// EMA dimulai dari sampel pertama, lalu diperbarui secara rekursif dengan
@@ -80,14 +91,7 @@ pub fn exponential_moving_average(alpha: f64) -> impl Fn(&[f64]) -> Vec<Option<f
 
         // Setiap prefiks direduksi tanpa state mutable; biaya O(n²).
         (1..=values.len())
-            .map(|end| {
-                values[..end].iter().copied().fold(None, |previous, value| {
-                    Some(match previous {
-                        None => value,
-                        Some(previous) => alpha * value + (1.0 - alpha) * previous,
-                    })
-                })
-            })
+            .map(|end| ema_prefix(&values[..end], alpha))
             .collect()
     }
 }

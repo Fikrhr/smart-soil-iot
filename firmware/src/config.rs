@@ -1,4 +1,4 @@
-//! Konstanta konfigurasi kalibrasi, sampling, dan pewaktuan seluruh sensor pada ESP32.
+//! Konstanta konfigurasi kalibrasi, sampling, pewaktuan sensor, dan Wi-Fi HTTP pada ESP32.
 
 // --- 1. Soil Moisture Kapasitif (DFRobot SEN0308 @ GPIO34 / ADC1) ---
 
@@ -101,3 +101,51 @@ pub const TDS_DEFAULT_TEMP_C: f32 = 25.0;
 ///
 /// Nilai `1.153` merupakan hasil kalibrasi empiris probe terhadap larutan referensi standar.
 pub const TDS_K_VALUE: f32 = 1.153;
+
+// --- 6. Konektivitas Wi-Fi & HTTP POST ke Gateway Modul 2 ---
+
+/// SSID jaringan Wi-Fi yang dikonfigurasi saat kompilasi melalui `.cargo/esp-config.toml`.
+///
+/// Jika bernilai kosong (`""`), firmware berjalan dalam mode USB Serial saja tanpa
+/// mengaktifkan koneksi Wi-Fi.
+pub const WIFI_SSID: &str = match option_env!("WIFI_SSID") {
+    Some(val) => val,
+    None => "",
+};
+
+/// Kata sandi jaringan Wi-Fi yang dikonfigurasi melalui `.cargo/esp-config.toml`.
+pub const WIFI_PASS: &str = match option_env!("WIFI_PASS") {
+    Some(val) => val,
+    None => "",
+};
+
+/// Alamat IPv4 server Gateway Modul 2 tujuan pengiriman HTTP POST.
+pub const M2_HOST: &str = match option_env!("M2_HOST") {
+    Some(val) => val,
+    None => "192.168.1.100",
+};
+
+/// Nomor port TCP server Gateway Modul 2 dalam bentuk string konfigurasi build.
+pub const M2_PORT_STR: &str = match option_env!("M2_PORT") {
+    Some(val) => val,
+    None => "8080",
+};
+
+/// Path endpoint HTTP POST pada Gateway Modul 2.
+pub const M2_PATH: &str = match option_env!("M2_PATH") {
+    Some(val) => val,
+    None => "/api/v1/m2/snapshot",
+};
+
+/// Identitas unik perangkat ESP32 pada header `X-Device-Id` untuk registrasi Modul 2.
+pub const DEVICE_ID: &str = match option_env!("DEVICE_ID") {
+    Some(val) => val,
+    None => "esp32-gambut-01",
+};
+
+/// Batas waktu koneksi awal Wi-Fi & perolehan DHCP saat booting (`8 detik`).
+pub const WIFI_CONNECT_TIMEOUT_MS: u64 = 8_000;
+
+/// Batas waktu transaksi HTTP POST per snapshot (`2 detik`) agar selesai di dalam fase
+/// `Cooldown` (`3 detik`) tanpa mengganggu jadwal siklus pengukuran berikutnya.
+pub const HTTP_POST_TIMEOUT_MS: u64 = 2_000;

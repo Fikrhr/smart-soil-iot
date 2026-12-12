@@ -358,3 +358,13 @@ fn input_window_is_not_mutated_and_unordered_timestamps_are_handled() {
     assert_eq!(unordered, snapshot);
     assert_eq!(rep_ordered, rep_unordered);
 }
+
+#[test]
+fn forecast_includes_npk_parameter() {
+    let w = make_linear_window(10, 30, [58.0, 4.5, 0.5], [0.2, 0.0, 0.0]);
+    let rep = forecast_soil(&w).unwrap();
+    assert!(rep
+        .horizons
+        .iter()
+        .all(|h| h.parameters.iter().any(|p| p.parameter == Parameter::Npk)));
+}

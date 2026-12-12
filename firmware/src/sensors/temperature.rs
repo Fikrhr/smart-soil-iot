@@ -110,29 +110,38 @@ impl<'d> Ds18b20Sensor<'d> {
     }
 
     /// Menulis 1 bit pada bus 1-Wire (slot `6/64 µs` untuk bit `1`, `60/10 µs` untuk bit `0`).
+    ///
+    /// Dibungkus `critical_section::with` agar interupsi `esp-rtos` / Wi-Fi tidak menggeser
+    /// pewaktuan mikrodetik selama transaksi satu bit (~70 µs).
     fn write_bit(&mut self, bit: bool) {
-        if bit {
-            self.pin.set_low();
-            delay_us(6);
-            self.pin.set_high();
-            delay_us(64);
-        } else {
-            self.pin.set_low();
-            delay_us(60);
-            self.pin.set_high();
-            delay_us(10);
-        }
+        critical_section::with(|_| {
+            if bit {
+                self.pin.set_low();
+                delay_us(6);
+                self.pin.set_high();
+                delay_us(64);
+            } else {
+                self.pin.set_low();
+                delay_us(60);
+                self.pin.set_high();
+                delay_us(10);
+            }
+        });
     }
 
     /// Membaca 1 bit dari bus 1-Wire (pulsa mulai `6 µs`, sampling di `+9 µs`, pemulihan `55 µs`).
+    ///
+    /// Dibungkus `critical_section::with` agar sampling di `+9 µs` tetap presisi saat Wi-Fi aktif.
     fn read_bit(&mut self) -> bool {
-        self.pin.set_low();
-        delay_us(6);
-        self.pin.set_high();
-        delay_us(9);
-        let bit = self.pin.is_high();
-        delay_us(55);
-        bit
+        critical_section::with(|_| {
+            self.pin.set_low();
+            delay_us(6);
+            self.pin.set_high();
+            delay_us(9);
+            let bit = self.pin.is_high();
+            delay_us(55);
+            bit
+        })
     }
 
     /// Menulis 1 byte LSB-first pada bus 1-Wire secara deklaratif menggunakan iterator.

@@ -11,7 +11,9 @@ use m3_platform::plots::{NewPlot, PlotMeta};
 use m3_platform::{api, OrmPlatform};
 use m4_analytics::analytics::forecast::{forecast_soil, SoilForecastReport};
 use m4_analytics::analytics::sqi::SqiCategory;
-use m4_analytics::decision::{prescribe, AmendmentAction, DecisionConfig, Prescription};
+use m4_analytics::decision::{
+    prescribe, AmendmentAction, AmendmentConfig, DecisionConfig, Prescription,
+};
 use m4_analytics::ThresholdAnalyzer;
 use m5_expert::catalog::InMemoryPlantCatalog;
 use m5_expert::knowledge_base::{InMemoryRuleRepository, KnowledgeBaseRuleEvaluator};
@@ -172,7 +174,6 @@ struct PrescriptionDto {
 }
 
 fn prescription_to_dto(p: Prescription) -> PrescriptionDto {
-    let confidence = (p.sample_count as f32 / 30.0).clamp(0.0, 1.0);
     PrescriptionDto {
         sample_count: p.sample_count,
         current_moisture_pct: p.current_moisture_pct,
@@ -205,14 +206,8 @@ fn prescription_to_dto(p: Prescription) -> PrescriptionDto {
                 rationale,
             },
         }),
-        confidence,
-        provenance: Provenance {
-            source: "m4.decision_dss".into(),
-            version: m4_analytics::VERSION.into(),
-            method: "prescribe".into(),
-            inputs: vec![format!("samples={}", p.sample_count)],
-            generated_at: Utc::now(),
-        },
+        confidence: p.confidence.value(),
+        provenance: p.provenance,
     }
 }
 
@@ -505,7 +500,11 @@ async fn prescription_plot(
         .window(&plot_id, from, to)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let rx = prescribe(&window, &DecisionConfig::default()).map_err(|_| StatusCode::BAD_REQUEST)?;
+    let cfg = DecisionConfig {
+        amendment: AmendmentConfig::peatland(),
+        ..Default::default()
+    };
+    let rx = prescribe(&window, &cfg).map_err(|_| StatusCode::BAD_REQUEST)?;
     Ok(Json(prescription_to_dto(rx)))
 }
 

@@ -123,8 +123,13 @@ impl TdsSampleBuffer {
     /// posisi *ring buffer* berikutnya secara imutabel (tanpa mutasi in-place).
     pub fn push(self, sample: u16) -> Self {
         let target_idx = self.write_idx;
-        let next_samples =
-            core::array::from_fn(|i| if i == target_idx { sample } else { self.samples[i] });
+        let next_samples = core::array::from_fn(|i| {
+            if i == target_idx {
+                sample
+            } else {
+                self.samples[i]
+            }
+        });
         Self {
             samples: next_samples,
             write_idx: (target_idx + 1) % TDS_SAMPLE_COUNT,
@@ -194,6 +199,12 @@ impl<'d> TdsEcSensor<'d> {
         }
 
         let raw_filtered = self.buffer.filtered_raw();
-        raw_to_tds_ec(raw_filtered, temp_c, ADC_VREF, TDS_ADC_OFFSET_V, TDS_K_VALUE)
+        raw_to_tds_ec(
+            raw_filtered,
+            temp_c,
+            ADC_VREF,
+            TDS_ADC_OFFSET_V,
+            TDS_K_VALUE,
+        )
     }
 }

@@ -73,7 +73,11 @@ fn fmt_moisture(f: &mut Formatter<'_>, cycle: u32, m: MoistureReading) -> fmt::R
 fn fmt_temperature(f: &mut Formatter<'_>, temp: Option<TemperatureReading>) -> fmt::Result {
     match temp {
         Some(t) if t.celsius.is_finite() => {
-            write!(f, "\"temperature\":{{\"status\":\"ok\",\"c\":{:.2}}},", t.celsius)
+            write!(
+                f,
+                "\"temperature\":{{\"status\":\"ok\",\"c\":{:.2}}},",
+                t.celsius
+            )
         }
         _ => write!(f, "\"temperature\":{{\"status\":\"error\",\"c\":null}},"),
     }
@@ -152,7 +156,73 @@ pub fn emit_progress(cycle: u32, elapsed_s: u32, total_s: u32) {
     println!("{progress}");
 }
 
+/// Payload status konektivitas Wi-Fi yang diformat murni sebagai satu baris NDJSON.
+pub struct WifiStatus<'a> {
+    /// Status Wi-Fi (`"connecting"`, `"connected"`, `"disconnected"`, `"disabled"`).
+    pub status: &'a str,
+    /// Rincian tambahan seperti SSID, alamat IPv4, atau alasan gagal.
+    pub detail: &'a str,
+}
+
+impl Display for WifiStatus<'_> {
+    /// Memformat status Wi-Fi sebagai satu objek JSON tanpa efek samping cetak serial.
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{{\"type\":\"wifi\",\"status\":\"{}\",\"detail\":\"{}\"}}",
+            self.status, self.detail
+        )
+    }
+}
+
+/// Payload hasil transaksi HTTP POST ke Gateway Modul 2 untuk serialisasi NDJSON murni.
+pub struct HttpStatus<'a> {
+    /// Nomor urut siklus snapshot yang dikirim.
+    pub cycle: u32,
+    /// Status pengiriman (`"ok"`, `"rejected"`, atau `"error"`).
+    pub status: &'a str,
+    /// Kode status HTTP respons jika diterima (`200`, `202`, dll.).
+    pub code: Option<u16>,
+    /// Rincian path endpoint atau kode kesalahan jaringan.
+    pub detail: &'a str,
+}
+
+impl Display for HttpStatus<'_> {
+    /// Memformat hasil transaksi HTTP POST sebagai satu objek JSON tanpa efek samping cetak.
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self.code {
+            Some(c) => write!(
+                f,
+                "{{\"type\":\"http\",\"cycle\":{},\"status\":\"{}\",\"code\":{},\"detail\":\"{}\"}}",
+                self.cycle, self.status, c, self.detail
+            ),
+            None => write!(
+                f,
+                "{{\"type\":\"http\",\"cycle\":{},\"status\":\"{}\",\"code\":null,\"detail\":\"{}\"}}",
+                self.cycle, self.status, self.detail
+            ),
+        }
+    }
+}
+
 /// Memancarkan satu baris JSON snapshot lengkap kelima sensor melalui keluaran serial ESP32.
 pub fn emit_snapshot(snap: &Snapshot) {
     println!("{snap}");
+}
+
+/// Memancarkan status konektivitas Wi-Fi sebagai satu baris NDJSON ke monitor serial.
+pub fn emit_wifi_status(status: &str, detail: &str) {
+    let msg = WifiStatus { status, detail };
+    println!("{msg}");
+}
+
+/// Memancarkan hasil pengiriman HTTP POST ke Gateway Modul 2 sebagai satu baris NDJSON.
+pub fn emit_http_status(cycle: u32, status: &str, code: Option<u16>, detail: &str) {
+    let msg = HttpStatus {
+        cycle,
+        status,
+        code,
+        detail,
+    };
+    println!("{msg}");
 }

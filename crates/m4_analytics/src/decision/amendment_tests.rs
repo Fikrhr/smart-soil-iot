@@ -81,3 +81,13 @@ fn rejects_invalid_range() {
     };
     assert!(recommend_soil_amendment(5.0, &cfg).is_err());
 }
+
+#[test]
+fn peatland_profile_matches_peat_ph_range() {
+    let cfg = AmendmentConfig::peatland();
+    assert_eq!(recommend_soil_amendment(4.5, &cfg).unwrap(), None);
+    assert!(matches!(
+        recommend_soil_amendment(3.0, &cfg).unwrap(),
+        Some(AmendmentAction::ApplyAgriculturalLime { .. })
+    ));
+}

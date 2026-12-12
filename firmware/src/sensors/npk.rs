@@ -103,7 +103,9 @@ impl FrameParser {
                 None,
             ),
             (Self::Collecting { buf, len }, b'#') => {
-                let parsed = core::str::from_utf8(&buf[..len]).ok().and_then(parse_packet);
+                let parsed = core::str::from_utf8(&buf[..len])
+                    .ok()
+                    .and_then(parse_packet);
                 (Self::Idle, parsed)
             }
             (Self::Collecting { buf, len }, b) if len < MAX_FRAME_LEN => {

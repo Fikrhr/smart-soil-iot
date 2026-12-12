@@ -222,7 +222,13 @@ fn evaluate_quality(
     if state.calibrating || state.samples_seen < config.warmup_samples {
         QualityFlag::Calibrating
     } else {
-        assess_quality(calibrated, &state.calibrated_history, prev_dt_secs, &config.outlier).0
+        assess_quality(
+            calibrated,
+            &state.calibrated_history,
+            prev_dt_secs,
+            &config.outlier,
+        )
+        .0
     }
 }
 

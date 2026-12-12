@@ -58,6 +58,7 @@ fn pipeline_processes_all_parameters_and_smooths_trends() {
         .trends
         .iter()
         .any(|t| t.parameter == Parameter::Temperature));
+    assert!(result.trends.iter().any(|t| t.parameter == Parameter::Npk));
 
     // Memastikan provenance mencakup metadata agregasi dan rata-rata tiap parameter
     assert!(result
@@ -65,6 +66,11 @@ fn pipeline_processes_all_parameters_and_smooths_trends() {
         .inputs
         .iter()
         .any(|s| s.contains("aggregation=sma_3")));
+    assert!(result
+        .provenance
+        .inputs
+        .iter()
+        .any(|s| s.contains("mean_npk_pct=")));
     assert!(result
         .provenance
         .inputs
@@ -104,4 +110,50 @@ fn smooth_series_handles_short_input_without_panic() {
     let smoothed = smooth_series(&short);
     assert_eq!(smoothed.len(), 2);
     assert_eq!(smoothed[0].1, 50.0);
+}
+
+#[test]
+fn pipeline_is_deterministic_and_handles_unordered_timestamps() {
+    let ordered = make_test_window(12);
+    let mut reversed = ordered.readings.clone();
+    reversed.reverse();
+    let unordered = ReadingWindow {
+        plot_id: ordered.plot_id,
+        from: ordered.from,
+        to: ordered.to,
+        readings: reversed,
+    };
+
+    let first = process_soil_pipeline(&ordered).unwrap();
+    let second = process_soil_pipeline(&ordered).unwrap();
+    let from_unordered = process_soil_pipeline(&unordered).unwrap();
+
+    assert_eq!(first.provenance.generated_at, ordered.to);
+    assert_eq!(first, second);
+    assert_eq!(first, from_unordered);
+}
+
+#[test]
+fn suspect_readings_lower_pipeline_confidence() {
+    let good_window = make_test_window(12);
+    let suspect_readings = good_window
+        .readings
+        .iter()
+        .map(|r| SoilReading {
+            quality: QualityFlag::Suspect,
+            ..*r
+        })
+        .collect();
+    let suspect_window = ReadingWindow {
+        plot_id: good_window.plot_id,
+        from: good_window.from,
+        to: good_window.to,
+        readings: suspect_readings,
+    };
+
+    let good_res = process_soil_pipeline(&good_window).unwrap();
+    let suspect_res = process_soil_pipeline(&suspect_window).unwrap();
+
+    assert!(suspect_res.risks[0].confidence.value() < good_res.risks[0].confidence.value());
+    assert!((suspect_res.risks[0].confidence.value() - 0.2).abs() < 1e-6);
 }

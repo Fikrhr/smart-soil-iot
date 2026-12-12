@@ -73,6 +73,18 @@ fn sudden_ph_drop_is_acid_shock() {
 }
 
 #[test]
+fn sudden_ph_rise_is_alkaline_shock() {
+    let w = window(&[(60.0, 4.0, 0.5), (60.0, 4.1, 0.5), (60.0, 5.4, 0.5)]);
+    let found = detect_alkaline_shock(&w, &AcidShockConfig::default());
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].parameter, Parameter::Ph);
+    assert!(found[0].description.contains("Alkaline shock"));
+    assert!(detect_anomalies(&w)
+        .iter()
+        .any(|a| a.parameter == Parameter::Ph && a.description.contains("Alkaline shock")));
+}
+
+#[test]
 fn stable_ph_is_not_acid_shock() {
     let w = window(&[(60.0, 4.0, 0.5), (60.0, 3.9, 0.5), (60.0, 4.1, 0.5)]);
     assert!(detect_acid_shock(&w, &AcidShockConfig::default()).is_empty());

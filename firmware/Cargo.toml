@@ -10,7 +10,16 @@ path = "./src/bin/main.rs"
 
 [dependencies]
 esp-hal = { version = "~1.2.2", features = ["esp32", "log-04", "unstable"] }
-
+esp-alloc = { version = "0.11.0", features = ["esp32"] }
+esp-rtos = { version = "0.4.0", features = ["esp32", "esp-alloc", "esp-radio", "log-04"] }
+esp-radio = { version = "1.0.0-beta.1", features = ["esp32", "wifi", "esp-alloc", "log-04", "unstable"] }
+smoltcp = { version = "0.12.0", default-features = false, features = [
+  "medium-ethernet",
+  "proto-ipv4",
+  "proto-dhcpv4",
+  "socket-dhcpv4",
+  "socket-tcp",
+] }
 
 esp-bootloader-esp-idf = { version = "0.6.0", features = ["esp32", "log-04"] }
 log                    = "0.4.27"
@@ -27,13 +36,13 @@ esp-println = { version = "0.18.0", features = ["esp32", "log-04"] }
 # For fine tuning these settings, please refer to https://doc.rust-lang.org/cargo/reference/profiles.html
 [profile.dev]
 # The default debug profile is too slow and too big for resource-constrained devices.
-# Always build with some optimizations enabled.
-opt-level = "s"
+# Wi-Fi stack membutuhkan optimasi minimal opt-level = 2/3 agar handshake tidak gagal.
+opt-level = 3
 
 [profile.release]
 codegen-units = 1     # LLVM can perform better optimizations using a single thread
 debug         = 2     # prefer slower builds but better debugging experience
 lto           = 'fat'
-opt-level     = 's'
+opt-level     = 3
 
 [workspace]

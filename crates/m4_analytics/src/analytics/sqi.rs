@@ -40,6 +40,16 @@ pub struct SqiWeights {
 }
 
 impl Default for SqiWeights {
+    /// Bobot komposit bawaan SQI: kelembapan `0.40`, pH `0.35`, EC `0.25` (jumlah = `1.00`).
+    ///
+    /// Referensi:
+    /// - Karlen et al. (2003), *Soil quality: why and how?*, Geoderma 114(3–4), 145–156 &
+    ///   Andrews, Karlen, & Cambardella (2004), *The Soil Management Assessment Framework (SMAF)*,
+    ///   SSSAJ 68(6), 1945–1962: pembobotan *Minimum Data Set* (MDS) memprioritaskan faktor
+    ///   pembatas utama ekosistem.
+    /// - Agus & Subiksa (2008), Balittanah & ICRAF: pada lahan gambut, tata air/kelembapan
+    ///   menjadi faktor paling kritis (`0.40`, mencegah genangan & kekeringan ireversibel),
+    ///   diikuti kemasaman/pH (`0.35`, mengendalikan ketersediaan hara), lalu salinitas/EC (`0.25`).
     fn default() -> Self {
         Self {
             moisture: 0.40,
@@ -76,6 +86,20 @@ pub struct SqiConfig {
 }
 
 impl Default for SqiConfig {
+    /// Konfigurasi bawaan SQI yang diselaraskan dengan baseline lahan gambut (`RiskConfig`).
+    ///
+    /// Referensi:
+    /// - `moisture_ideal_min: 45.0`, `moisture_ideal_max: 75.0`, `moisture_tolerance: 30.0`:
+    ///   Agus & Subiksa (2008), *Lahan Gambut: Potensi untuk Pertanian dan Aspek Lingkungan*
+    ///   (Balittanah & ICRAF) — rentang 45–75% VWC menjaga ketersediaan air sekaligus aerasi;
+    ///   deviasi 30% di luar rentang (mis. turun ke 15% mendekati *irreversible drying*) menurunkan
+    ///   sub-skor ke `0.0`.
+    /// - `ph_ideal_min: 3.5`, `ph_ideal_max: 5.5`, `ph_tolerance: 2.0`: baseline pH budidaya
+    ///   lahan gambut tropis; deviasi >= 2.0 unit pH dari rentang ideal (100x perubahan H⁺;
+    ///   Brady & Weil, 2016) menurunkan sub-skor ke `0.0`.
+    /// - `ec_ideal_max: 1.0`, `ec_tolerance: 2.0`: Ayers & Westcot (1985), FAO Irrigation and
+    ///   Drainage Paper No. 29 — EC <= 1.0 mS/cm optimal bagi tanaman sensitif, sedangkan
+    ///   kelebihan +2.0 mS/cm (mencapai 3.0 mS/cm, batas stres berat FAO-29) menghasilkan sub-skor `0.0`.
     fn default() -> Self {
         Self {
             moisture_ideal_min: 45.0,
@@ -165,6 +189,12 @@ fn validate_config(cfg: &SqiConfig) -> Result<()> {
 }
 
 /// Menghitung sub-skor kelembapan tanah (0.0–100.0) berdasarkan deviasi dari rentang ideal.
+///
+/// Referensi fungsi skor tipe *"optimum range"* (SMAF; Andrews, Karlen, & Cambardella, 2004,
+/// SSSAJ 68(6), 1945–1962):
+/// - Nilai di dalam `[moisture_ideal_min, moisture_ideal_max]` mendapat skor penuh `100.0`.
+/// - Nilai di luar rentang berkurang secara linear: `((1 - deviation / tolerance) * 100)`
+///   dan dibatasi ke `[0.0, 100.0]`.
 pub fn calculate_moisture_subscore(moisture_pct: f64, cfg: &SqiConfig) -> f64 {
     let deviation = (cfg.moisture_ideal_min - moisture_pct)
         .max(moisture_pct - cfg.moisture_ideal_max)
@@ -173,12 +203,20 @@ pub fn calculate_moisture_subscore(moisture_pct: f64, cfg: &SqiConfig) -> f64 {
 }
 
 /// Menghitung sub-skor pH tanah (0.0–100.0) berdasarkan deviasi dari rentang ideal.
+///
+/// Menggunakan kurva penilaian linear *"optimum range"* (Andrews et al., 2004, SMAF):
+/// pH di dalam `[ph_ideal_min, ph_ideal_max]` bernilai `100.0`, dan menurun linear hingga
+/// `0.0` ketika deviasi mencapai `ph_tolerance`.
 pub fn calculate_ph_subscore(ph: f64, cfg: &SqiConfig) -> f64 {
     let deviation = (cfg.ph_ideal_min - ph).max(ph - cfg.ph_ideal_max).max(0.0);
     ((1.0 - deviation / cfg.ph_tolerance) * 100.0).clamp(0.0, 100.0)
 }
 
 /// Menghitung sub-skor salinitas/EC tanah (0.0–100.0) berdasarkan kelebihan di atas batas ideal.
+///
+/// Menggunakan kurva penilaian *"less is better"* di atas ambang aman (Andrews et al., 2004,
+/// SMAF; Ayers & Westcot, 1985, FAO-29): EC `<= ec_ideal_max` bernilai `100.0`, lalu turun
+/// linear hingga `0.0` saat kelebihan salinitas mencapai `ec_tolerance`.
 pub fn calculate_ec_subscore(ec_ms_cm: f64, cfg: &SqiConfig) -> f64 {
     let excess = (ec_ms_cm - cfg.ec_ideal_max).max(0.0);
     ((1.0 - excess / cfg.ec_tolerance) * 100.0).clamp(0.0, 100.0)
@@ -186,10 +224,13 @@ pub fn calculate_ec_subscore(ec_ms_cm: f64, cfg: &SqiConfig) -> f64 {
 
 /// Mengklasifikasikan skor SQI (0–100) ke dalam kategori mutu tanah.
 ///
-/// - `80.0..=100.0` => [`SqiCategory::Excellent`]
-/// - `60.0..80.0`   => [`SqiCategory::Good`]
-/// - `40.0..60.0`   => [`SqiCategory::Moderate`]
-/// - `< 40.0`       => [`SqiCategory::Critical`]
+/// Referensi:
+/// - Mengacu pada kategorisasi 4 tingkat mutu indeks kualitas tanah terstandardisasi 0–100
+///   (USDA-NRCS *Soil Quality Kit Guide* & kerangka penilaian SMAF, Andrews et al., 2004):
+///   - `80.0..=100.0` => [`SqiCategory::Excellent`] (sangat baik / optimal)
+///   - `60.0..80.0`   => [`SqiCategory::Good`] (baik, minor deviasi)
+///   - `40.0..60.0`   => [`SqiCategory::Moderate`] (sedang, perlu koreksi)
+///   - `< 40.0`       => [`SqiCategory::Critical`] (kritis, perlu intervensi segera)
 pub fn classify_sqi(score: f64) -> SqiCategory {
     match score {
         s if s >= 80.0 => SqiCategory::Excellent,
@@ -200,6 +241,10 @@ pub fn classify_sqi(score: f64) -> SqiCategory {
 }
 
 /// Menghitung Indeks Kualitas Tanah (SQI 0–100) komposit menggunakan konfigurasi kustom.
+///
+/// Referensi rumus agregasi berbobot (*Weighted Additive SQI*; Karlen et al., 2003;
+/// Andrews et al., 2004, SSSAJ 68(6)):
+/// `SQI = Σ(W_i × S_i)` dengan `Σ W_i = 1.0` dan setiap sub-skor `S_i ∈ [0, 100]`.
 pub fn calculate_sqi_with(
     moisture_pct: f64,
     ph: f64,

@@ -1,22 +1,34 @@
 //! Anggota 1: Pipeline orkestrasi fungsional monadik multi-parameter.
 
 use chrono::{DateTime, Utc};
-use soil_contracts::{AnalysisResult, Confidence, Parameter, Provenance, ReadingWindow, Trend};
+use soil_contracts::{AnalysisResult, Parameter, Provenance, ReadingWindow, Trend};
 
-use crate::analytics::{anomaly, forecast, sqi, statistics, trends};
+use crate::analytics::{anomaly, forecast, quality_weighted_confidence, sqi, statistics, trends};
 use crate::error::{Result, SoilError};
 use crate::{ID, VERSION};
 
 /// Parameter tanah yang dianalisis dalam pipeline terpadu.
-const MONITORED_PARAMETERS: [Parameter; 4] = [
+const MONITORED_PARAMETERS: [Parameter; 5] = [
     Parameter::Moisture,
     Parameter::Ph,
     Parameter::Ec,
     Parameter::Temperature,
+    Parameter::Npk,
 ];
 
 /// Ukuran jendela perataan SMA untuk mereduksi jitter noise sensor.
 const SMA_WINDOW: usize = 3;
+
+/// Mengambil deret parameter yang bernilai finite dan mengurutkannya secara kronologis.
+fn ordered_finite_series(window: &ReadingWindow, param: Parameter) -> Vec<(DateTime<Utc>, f32)> {
+    let mut series: Vec<(DateTime<Utc>, f32)> = window
+        .series(param)
+        .into_iter()
+        .filter(|(_, v)| v.is_finite())
+        .collect();
+    series.sort_by_key(|&(ts, _)| ts);
+    series
+}
 
 /// Menghaluskan deret waktu sensor menggunakan closure SMA murni fungsional.
 /// ponytail: SMA jendela 3 mereduksi noise sesaat; upgrade ke bobot adaptif saat frekuensi sensor dinamis.
@@ -36,19 +48,28 @@ fn smooth_series(series: &[(DateTime<Utc>, f32)]) -> Vec<(DateTime<Utc>, f32)> {
 }
 
 /// Jalankan pipeline analitik fungsional secara monadik tanpa mutasi variabel.
+///
+/// Parameter `window: &ReadingWindow` (dari `soil_contracts`) adalah wadah kumpulan
+/// data pembacaan sensor milik satu petak (`plot_id`) pada rentang waktu `from..to`.
+/// Pipeline mengekstrak deret tiap parameter lewat `window.series(param)`, menghaluskannya
+/// dengan SMA-3, lalu menghitung rata-rata, tren (`trends::evaluate_trend`), SQI,
+/// prakiraan 12 jam (`forecast::forecast_soil`), skor risiko, dan deteksi anomali.
 pub fn process_soil_pipeline(window: &ReadingWindow) -> Result<AnalysisResult> {
-    let moisture = window.series(Parameter::Moisture);
+    let moisture = ordered_finite_series(window, Parameter::Moisture);
     if moisture.is_empty() {
         return Err(SoilError::EmptyDataset);
     }
 
-    let n = moisture.len() as f32;
-    let confidence = Confidence::new(n / 30.0);
+    let confidence = quality_weighted_confidence(window);
 
+    // Evaluasi setiap parameter terpantau (Moisture, Ph, Ec, Temperature, Npk) secara fungsional:
+    // parameter yang tidak punya data valid di-skip oleh `filter_map`, sisanya diurutkan,
+    // dihaluskan (SMA-3), lalu dihitung rata-rata dan tren per jamnya menjadi tuple
+    // `(Parameter, Option<f32>, Option<Trend>)`.
     let per_param: Vec<(Parameter, Option<f32>, Option<Trend>)> = MONITORED_PARAMETERS
         .iter()
         .filter_map(|&param| {
-            let raw = window.series(param);
+            let raw = ordered_finite_series(window, param);
             if raw.is_empty() {
                 return None;
             }
@@ -60,6 +81,11 @@ pub fn process_soil_pipeline(window: &ReadingWindow) -> Result<AnalysisResult> {
         })
         .collect();
 
+    // Closure pencari rata-rata per parameter dari hasil `per_param`:
+    // - `find_map` mencari elemen pertama yang mengembalikan `Some`.
+    // - `(param == target).then_some(mean)` mengubah kecocokan bool menjadi `Option<Option<f32>>`.
+    // - `.flatten()` meratakan `Option<Option<f32>>` menjadi `Option<f32>` sehingga
+    //   pencarian langsung mengembalikan nilai rata-rata jika parameter ditemukan dan valid.
     let mean_for = |target: Parameter| -> Option<f32> {
         per_param
             .iter()
@@ -160,7 +186,7 @@ pub fn process_soil_pipeline(window: &ReadingWindow) -> Result<AnalysisResult> {
             version: VERSION.into(),
             method: "functional_pipeline_m4".into(),
             inputs,
-            generated_at: Utc::now(),
+            generated_at: window.to,
         },
     })
 }

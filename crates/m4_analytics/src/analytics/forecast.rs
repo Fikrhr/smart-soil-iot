@@ -6,25 +6,24 @@
 //! peluruhan tingkat keyakinan (*confidence decay*), serta estimasi waktu menuju
 //! ambang kritis (*time-to-threshold*) pada beberapa horizon ke depan tanpa deep learning.
 
-use std::collections::BTreeMap;
-
 use chrono::{DateTime, Duration, Utc};
 use soil_contracts::{Confidence, Parameter, ReadingWindow, RiskKind, RiskScore, TrendDirection};
 
 use crate::analytics::anomaly::{self, RiskConfig, RiskInputs};
 use crate::analytics::sqi::{self, SoilQualityIndex, SqiConfig};
-use crate::analytics::{statistics, trends};
+use crate::analytics::{quality_weighted_confidence, statistics, trends};
 use crate::error::{Result, SoilError};
 
 /// Horizon prakiraan bawaan (dalam jam): +3j, +6j, +12j, dan +24j ke depan.
 pub const DEFAULT_HORIZONS_HOURS: [f32; 4] = [3.0, 6.0, 12.0, 24.0];
 
 /// Parameter tanah yang diproyeksikan oleh mesin prakiraan.
-const FORECAST_PARAMETERS: [Parameter; 4] = [
+const FORECAST_PARAMETERS: [Parameter; 5] = [
     Parameter::Moisture,
     Parameter::Ph,
     Parameter::Ec,
     Parameter::Temperature,
+    Parameter::Npk,
 ];
 
 /// Kemiringan minimum per jam untuk menghitung estimasi waktu menuju ambang (ETA).
@@ -52,6 +51,22 @@ pub struct ForecastConfig {
 }
 
 impl Default for ForecastConfig {
+    /// Konfigurasi bawaan prakiraan multi-horizon lahan gambut.
+    ///
+    /// Referensi & dasar penetapan nilai:
+    /// - `ema_alpha: 0.4`: parameter *Exponential Moving Average* (`0 < alpha <= 1`; Hyndman &
+    ///   Athanasopoulos, 2021, *Forecasting: Principles and Practice*) — bobot 0.4 menyeimbangkan
+    ///   respons terhadap perubahan terbaru dengan peredaman noise sensor.
+    /// - `lookback_hours: 12.0`: setengah siklus diurnal (24 jam) untuk menangkap momentum tren
+    ///   terkini tanpa terlalu terpengaruh pola cuaca hari sebelumnya.
+    /// - `half_life_hours: 24.0`: batas keyakinan setengah nilai pada proyeksi 1 hari ke depan
+    ///   karena ekstrapolasi linear tanpa model hujan/evapotranspirasi eksternal menurun tajam
+    ///   setelah 24 jam.
+    /// - `moisture_wet_threshold_pct: 85.0` & `moisture_dry_threshold_pct: 45.0`: diselaraskan
+    ///   dengan ambang genangan (`WaterloggingConfig`) dan batas aman bawah lahan gambut
+    ///   (`RiskConfig` / `SqiConfig`; Agus & Subiksa, 2008).
+    /// - `max_eta_hours: 72.0`: batas pelaporan ETA 3 hari (di atas 72 jam ekstrapolasi linear
+    ///   tidak lagi reliabel untuk pengambilan keputusan lapangan).
     fn default() -> Self {
         Self {
             ema_alpha: 0.4,
@@ -118,6 +133,13 @@ pub struct SoilForecastReport {
 }
 
 /// Membatasi nilai prediksi ke rentang fisik yang sah untuk parameter tanah terkait.
+///
+/// Batas fisik:
+/// - `Moisture` & `Npk`: `0..=100%` (fraksi volumetrik / persentase).
+/// - `Ph`: `0..=14` (skala pH kimia tanah standar).
+/// - `Ec`: `>= 0.0` mS/cm (konduktivitas listrik non-negatif).
+/// - `Temperature`: `-10..=70 °C` (rentang operasional fisik tanah pertanian dan sensor
+///   suhu tanah seperti DS18B20 pada lingkungan tropis–subtropis).
 pub fn clamp_physical(param: Parameter, value: f32) -> f32 {
     if !value.is_finite() {
         return 0.0;
@@ -161,6 +183,11 @@ fn classify_direction(param: Parameter, slope_per_hour: f32) -> TrendDirection {
 ///
 /// Closure menerima `horizon_hours > 0.0` dan mengembalikan [`ParameterForecast`]
 /// lengkap dengan pembatasan fisik (*clamping*), rentang ketidakpastian, dan peluruhan keyakinan.
+///
+/// Referensi margin ketidakpastian (`residual_std_dev * sqrt(horizon_hours)`):
+/// - Hyndman & Athanasopoulos (2021), *Forecasting: Principles and Practice* (3rd ed.) —
+///   pada proyeksi deret waktu dengan galat independen, standar deviasi kesalahan prediksi
+///   tumbuh proporsional terhadap akar kuadrat horizon waktu (`√h`).
 pub fn parameter_projector(
     parameter: Parameter,
     baseline_value: f32,
@@ -245,17 +272,17 @@ fn validate_horizons(horizons_hours: &[f32]) -> Result<()> {
     Ok(())
 }
 
+/// Mengambil deret waktu satu parameter yang bernilai finite dan terurut kronologis.
+///
+/// Menggunakan `sort_by_key` (*stable sort*) pada `Vec` lokal agar ringkas tanpa `BTreeMap`.
 fn ordered_finite_series(window: &ReadingWindow, p: Parameter) -> Vec<(DateTime<Utc>, f32)> {
-    window
+    let mut series: Vec<(DateTime<Utc>, f32)> = window
         .series(p)
         .into_iter()
         .filter(|(_, v)| v.is_finite())
-        .enumerate()
-        .map(|(i, (ts, v))| ((ts, i), v))
-        .collect::<BTreeMap<_, _>>()
-        .into_iter()
-        .map(|((ts, _), v)| (ts, v))
-        .collect()
+        .collect();
+    series.sort_by_key(|&(ts, _)| ts);
+    series
 }
 
 fn recent_slice(series: &[(DateTime<Utc>, f32)], lookback_hours: f32) -> &[(DateTime<Utc>, f32)] {
@@ -384,6 +411,82 @@ fn compute_moisture_etas(
     wet_eta.into_iter().chain(dry_eta).collect()
 }
 
+/// Menyusun status prakiraan tanah lengkap (`HorizonSoilStatus`) untuk satu horizon waktu.
+fn build_horizon_status(
+    summaries: &[ParameterSummary],
+    horizon_hours: f32,
+    reference_ts: DateTime<Utc>,
+    base_confidence: Confidence,
+    cfg: &ForecastConfig,
+) -> HorizonSoilStatus {
+    let parameters: Vec<ParameterForecast> = summaries
+        .iter()
+        .filter_map(|s| {
+            let project = parameter_projector(
+                s.parameter,
+                s.baseline_value,
+                s.slope_per_hour,
+                s.residual_std_dev,
+                base_confidence,
+                cfg.half_life_hours,
+            );
+            project(horizon_hours)
+        })
+        .collect();
+
+    let predicted_for = |target: Parameter| -> Option<f32> {
+        parameters
+            .iter()
+            .find(|p| p.parameter == target)
+            .map(|p| p.predicted_value)
+    };
+
+    let pred_moisture = predicted_for(Parameter::Moisture);
+    let pred_ph = predicted_for(Parameter::Ph);
+    let pred_ec = predicted_for(Parameter::Ec);
+    let confidence = decay_confidence(base_confidence, horizon_hours, cfg.half_life_hours);
+
+    let predicted_sqi = pred_moisture
+        .zip(pred_ph)
+        .zip(pred_ec)
+        .and_then(|((m, ph), ec)| {
+            sqi::calculate_sqi_with(f64::from(m), f64::from(ph), f64::from(ec), &cfg.sqi_config)
+                .ok()
+        });
+
+    let predicted_risks = pred_moisture
+        .map(|m| {
+            anomaly::evaluate_risks_with(
+                &RiskInputs {
+                    mean_moisture: m,
+                    mean_ph: pred_ph,
+                    mean_ec: pred_ec,
+                },
+                confidence,
+                &cfg.risk_config,
+            )
+        })
+        .unwrap_or_default();
+
+    let dominant_risk = predicted_risks
+        .iter()
+        .max_by(|a, b| a.score.total_cmp(&b.score))
+        .cloned();
+
+    let target_ts = reference_ts
+        + Duration::milliseconds((f64::from(horizon_hours) * 3_600_000.0).round() as i64);
+
+    HorizonSoilStatus {
+        horizon_hours,
+        target_ts,
+        parameters,
+        predicted_sqi,
+        predicted_risks,
+        dominant_risk,
+        confidence,
+    }
+}
+
 /// Menjalankan prakiraan kondisi tanah multi-horizon dengan daftar horizon dan konfigurasi kustom.
 pub fn forecast_soil_with(
     window: &ReadingWindow,
@@ -403,7 +506,7 @@ pub fn forecast_soil_with(
         .last()
         .map(|(ts, _)| *ts)
         .unwrap_or(window.to);
-    let base_confidence = Confidence::new(sample_count as f32 / 30.0);
+    let base_confidence = quality_weighted_confidence(window);
 
     let summaries: Vec<ParameterSummary> = FORECAST_PARAMETERS
         .iter()
@@ -427,78 +530,13 @@ pub fn forecast_soil_with(
     let horizons: Vec<HorizonSoilStatus> = horizons_hours
         .iter()
         .map(|&horizon_hours| {
-            let parameters: Vec<ParameterForecast> = summaries
-                .iter()
-                .filter_map(|s| {
-                    let project = parameter_projector(
-                        s.parameter,
-                        s.baseline_value,
-                        s.slope_per_hour,
-                        s.residual_std_dev,
-                        base_confidence,
-                        cfg.half_life_hours,
-                    );
-                    project(horizon_hours)
-                })
-                .collect();
-
-            let predicted_for = |target: Parameter| -> Option<f32> {
-                parameters
-                    .iter()
-                    .find(|p| p.parameter == target)
-                    .map(|p| p.predicted_value)
-            };
-
-            let pred_moisture = predicted_for(Parameter::Moisture);
-            let pred_ph = predicted_for(Parameter::Ph);
-            let pred_ec = predicted_for(Parameter::Ec);
-            let confidence = decay_confidence(base_confidence, horizon_hours, cfg.half_life_hours);
-
-            let predicted_sqi =
-                pred_moisture
-                    .zip(pred_ph)
-                    .zip(pred_ec)
-                    .and_then(|((m, ph), ec)| {
-                        sqi::calculate_sqi_with(
-                            f64::from(m),
-                            f64::from(ph),
-                            f64::from(ec),
-                            &cfg.sqi_config,
-                        )
-                        .ok()
-                    });
-
-            let predicted_risks = pred_moisture
-                .map(|m| {
-                    anomaly::evaluate_risks_with(
-                        &RiskInputs {
-                            mean_moisture: m,
-                            mean_ph: pred_ph,
-                            mean_ec: pred_ec,
-                        },
-                        confidence,
-                        &cfg.risk_config,
-                    )
-                })
-                .unwrap_or_default();
-
-            let dominant_risk = predicted_risks
-                .iter()
-                .max_by(|a, b| a.score.total_cmp(&b.score))
-                .cloned();
-
-            let target_ts = reference_ts
-                + Duration::milliseconds((f64::from(horizon_hours) * 3_600_000.0).round() as i64);
-
-            HorizonSoilStatus {
+            build_horizon_status(
+                &summaries,
                 horizon_hours,
-                target_ts,
-                parameters,
-                predicted_sqi,
-                predicted_risks,
-                dominant_risk,
-                confidence,
-            }
+                reference_ts,
+                base_confidence,
+                cfg,
+            )
         })
         .collect();
 
