@@ -1,22 +1,22 @@
 // ============================================================================
 // FILE: src/rbac/validasi.rs
-// STATUS: 100% PURE FUNCTIONS (RBAC Matrix, Ownership Access, & Basic/Bearer Auth Parser)
-// TUGAS MODUL 2:
-//   - Basic Authentication & Bearer Session Verification
-//   - Role-Based Access Control (Admin, Operator/Petani, Viewer)
-//   - Device-User Ownership Access Control & Data Isolation
+// STATUS: 100% PURE FUNCTIONS (Tanpa `mut`, Tanpa Loop Imperatif, Early Return)
+// ARSITEKTUR KEAMANAN MODUL 2:
+//   1. Authentication Parser (`parse_bearer_token`, `parse_basic_auth`)
+//   2. Role Permission Matrix (`validasi_akses`)
+//   3. Authorization & Ownership Isolation (`authorize_action` / `otorisasi_aksi_perangkat`)
 // ============================================================================
 
 use super::role::Role;
 use crate::user::Kepemilikan;
 use serde::{Deserialize, Serialize};
 
-/// Aksi Sistem Smart Soil IoT:
-/// - `Baca`: Melihat data sensor yang masuk (`Admin`, `Operator` pemilik, `Viewer`)
-/// - `Kontrol`: Mengatur interval sampling perangkat (`Admin`, `Operator` pemilik sah)
+/// Aksi yang dikendalikan oleh Role-Based Access Control (RBAC):
+/// - `Baca`: Melihat data sensor (`Admin`, `Viewer`, dan `Operator` pemilik perangkat)
+/// - `Kontrol`: Mengubah interval sampling perangkat (`Admin`, `Operator` pemilik sah)
 /// - `Hapus`: Menghapus perangkat dari sistem (Khusus `Admin`)
-/// - `Registrasi`: Provisioning / mendaftarkan perangkat baru & ubah pemilik (Khusus `Admin`)
-/// - `KelolaUser`: Menambah user, mengubah role, atau menghapus user (Khusus `Admin`)
+/// - `Registrasi`: Provisioning perangkat baru & pemetaan pemilik (Khusus `Admin`)
+/// - `KelolaUser`: Menambah user oleh Admin, ubah role, atau hapus user (Khusus `Admin`)
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Aksi {
     Baca,
@@ -27,7 +27,7 @@ pub enum Aksi {
 }
 
 impl Aksi {
-    /// Fungsi murni: Mengubah string dari HTTP request menjadi enum `Aksi`.
+    /// Fungsi murni: Mengubah string aksi menjadi enum `Aksi` (case-insensitive).
     pub fn from_str_aksi(s: &str) -> Option<Self> {
         match s.trim().to_lowercase().as_str() {
             "baca" | "read" => Some(Self::Baca),
@@ -40,7 +40,7 @@ impl Aksi {
     }
 }
 
-/// Bukti Pemrograman Fungsional: Pure Pattern Matching Tuple `(role, aksi)`.
+/// Matriks Izin RBAC Murni: Memeriksa apakah `Role` diizinkan melakukan `Aksi`.
 pub fn validasi_akses(role: &Role, aksi: &Aksi) -> bool {
     matches!(
         (role, aksi),
@@ -50,8 +50,8 @@ pub fn validasi_akses(role: &Role, aksi: &Aksi) -> bool {
     )
 }
 
-/// Filter visibilitas perangkat di backend (Pure Predicate):
-/// Memastikan Petani hanya melihat perangkat miliknya sendiri.
+/// Filter visibilitas perangkat (Data Isolation):
+/// `Operator` (Petani) hanya boleh melihat perangkat yang terdaftar atas namanya sendiri.
 pub fn boleh_lihat_perangkat(role: &Role, username: &str, pemilik_perangkat: Option<&str>) -> bool {
     match role {
         Role::Admin | Role::Viewer => true,
@@ -59,7 +59,8 @@ pub fn boleh_lihat_perangkat(role: &Role, username: &str, pemilik_perangkat: Opt
     }
 }
 
-/// Filter visibilitas data pembacaan sensor di backend (Pure Predicate).
+/// Filter visibilitas pembacaan data sensor (Data Isolation):
+/// `Operator` (Petani) hanya boleh membaca data dari lahan miliknya sendiri.
 pub fn boleh_lihat_reading(role: &Role, username: &str, owner_reading: &str) -> bool {
     match role {
         Role::Admin | Role::Viewer => true,
@@ -67,7 +68,7 @@ pub fn boleh_lihat_reading(role: &Role, username: &str, owner_reading: &str) -> 
     }
 }
 
-/// Verifikasi key perangkat / gateway (`X-API-Key`).
+/// Verifikasi header API Key gateway (`X-API-Key`).
 pub fn verify_api_key(provided: Option<&str>, expected: &str) -> Result<(), String> {
     match provided {
         Some(key) if key == expected => Ok(()),
@@ -76,22 +77,22 @@ pub fn verify_api_key(provided: Option<&str>, expected: &str) -> Result<(), Stri
     }
 }
 
-/// Pure parser untuk header autentikasi HTTP `Authorization: Bearer <token>`.
+/// Authentication Parser: Mengekstrak token sesi dari `Authorization: Bearer <token>`.
 pub fn parse_bearer_token(auth_header: &str) -> Option<&str> {
-    auth_header
-        .trim()
+    let trimmed = auth_header.trim();
+    trimmed
         .strip_prefix("Bearer ")
-        .or_else(|| auth_header.trim().strip_prefix("bearer "))
+        .or_else(|| trimmed.strip_prefix("bearer "))
         .map(str::trim)
         .filter(|t| !t.is_empty())
 }
 
-/// Pure parser untuk header autentikasi HTTP `Authorization: Basic base64(username:password)`.
+/// Authentication Parser: Mengekstrak `(username, password)` dari `Authorization: Basic <base64>`.
 pub fn parse_basic_auth(auth_header: &str) -> Option<(String, String)> {
-    let encoded = auth_header
-        .trim()
+    let trimmed = auth_header.trim();
+    let encoded = trimmed
         .strip_prefix("Basic ")
-        .or_else(|| auth_header.trim().strip_prefix("basic "))?
+        .or_else(|| trimmed.strip_prefix("basic "))?
         .trim();
 
     let decoded_bytes = decode_base64_murni(encoded)?;
@@ -100,15 +101,12 @@ pub fn parse_basic_auth(auth_header: &str) -> Option<(String, String)> {
     Some((user.to_string(), pass.to_string()))
 }
 
-/// Fungsi murni: Decoder Base64 tanpa library eksternal (Pure Functional).
+/// Fungsi murni (100% tanpa `mut` & tanpa loop `for`):
+/// Mendekode string Base64 menggunakan iterator `.chunks(4).flat_map(...)`.
 fn decode_base64_murni(input: &str) -> Option<Vec<u8>> {
-    let clean: Vec<u8> = input
+    let sextets: Vec<u8> = input
         .bytes()
         .filter(|b| !b.is_ascii_whitespace() && *b != b'=')
-        .collect();
-
-    let vals: Option<Vec<u8>> = clean
-        .into_iter()
         .map(|b| match b {
             b'A'..=b'Z' => Some(b - b'A'),
             b'a'..=b'z' => Some(b - b'a' + 26),
@@ -117,26 +115,28 @@ fn decode_base64_murni(input: &str) -> Option<Vec<u8>> {
             b'/' => Some(63),
             _ => None,
         })
+        .collect::<Option<Vec<u8>>>()?;
+
+    if sextets.chunks(4).any(|chunk| chunk.len() == 1) {
+        return None;
+    }
+
+    let decoded = sextets
+        .chunks(4)
+        .flat_map(|chunk| match chunk {
+            [a, b, c, d] => vec![(a << 2) | (b >> 4), (b << 4) | (c >> 2), (c << 6) | d],
+            [a, b, c] => vec![(a << 2) | (b >> 4), (b << 4) | (c >> 2)],
+            [a, b] => vec![(a << 2) | (b >> 4)],
+            _ => Vec::new(),
+        })
         .collect();
 
-    let sextets = vals?;
-    let mut out = Vec::new();
-    for chunk in sextets.chunks(4) {
-        if chunk.len() >= 2 {
-            out.push((chunk[0] << 2) | (chunk[1] >> 4));
-        }
-        if chunk.len() >= 3 {
-            out.push((chunk[1] << 4) | (chunk[2] >> 2));
-        }
-        if chunk.len() == 4 {
-            out.push((chunk[2] << 6) | chunk[3]);
-        }
-    }
-    Some(out)
+    Some(decoded)
 }
 
-/// Bukti Pemrograman Fungsional: Function Composition (RBAC + Kepemilikan).
-pub fn otorisasi_aksi_perangkat(
+/// Authorization Guard (Flat Early-Return — Bebas *Tower of Doom*):
+/// Memvalidasi hak akses berdasarkan `Role` sekaligus `Kepemilikan` perangkat.
+pub fn authorize_action(
     username: &str,
     role: &Role,
     aksi: &Aksi,
@@ -149,23 +149,38 @@ pub fn otorisasi_aksi_perangkat(
         ));
     }
 
-    if *role == Role::Operator && matches!(aksi, Aksi::Kontrol | Aksi::Baca) {
-        match kepemilikan.pemilik(device_id) {
-            Some(owner) if owner == username => Ok(format!(
-                "Diizinkan: Operator '{username}' adalah pemilik sah perangkat '{device_id}'"
-            )),
-            Some(other_owner) => Err(format!(
-                "Akses ditolak (Ownership): Perangkat '{device_id}' adalah milik '{other_owner}', bukan '{username}'"
-            )),
-            None => Err(format!(
-                "Perangkat '{device_id}' belum memiliki pemetaan pemilik"
-            )),
-        }
-    } else {
-        Ok(format!(
+    if *role != Role::Operator {
+        return Ok(format!(
             "Diizinkan: '{username}' ({role:?}) berhak melakukan {aksi:?} pada '{device_id}'"
-        ))
+        ));
     }
+
+    let Some(owner) = kepemilikan.pemilik(device_id) else {
+        return Err(format!(
+            "Perangkat '{device_id}' belum memiliki pemetaan pemilik"
+        ));
+    };
+
+    if owner != username {
+        return Err(format!(
+            "Akses ditolak (Ownership): Perangkat '{device_id}' adalah milik '{owner}', bukan '{username}'"
+        ));
+    }
+
+    Ok(format!(
+        "Diizinkan: Operator '{username}' adalah pemilik sah perangkat '{device_id}'"
+    ))
+}
+
+/// Nama fungsi kompatibel untuk pengecekan otorisasi aksi perangkat.
+pub fn otorisasi_aksi_perangkat(
+    username: &str,
+    role: &Role,
+    aksi: &Aksi,
+    device_id: &str,
+    kepemilikan: &Kepemilikan,
+) -> Result<String, String> {
+    authorize_action(username, role, aksi, device_id, kepemilikan)
 }
 
 #[cfg(test)]
@@ -187,7 +202,6 @@ mod tests {
 
     #[test]
     fn test_basic_auth_and_visibility_pure() {
-        // "petani_budi:budi123" dalam Base64 = "cGV0YW5pX2J1ZGk6YnVkaTEyMw=="
         let parsed = parse_basic_auth("Basic cGV0YW5pX2J1ZGk6YnVkaTEyMw==").unwrap();
         assert_eq!(parsed, ("petani_budi".to_string(), "budi123".to_string()));
 
@@ -201,10 +215,10 @@ mod tests {
             "petani_budi",
             Some("petani_siti")
         ));
-        assert!(boleh_lihat_reading(
+        assert!(boleh_lihat_perangkat(
             &Role::Viewer,
             "peneliti_rina",
-            "petani_siti"
+            Some("petani_budi")
         ));
     }
 
@@ -212,41 +226,48 @@ mod tests {
     fn test_device_ownership_authorization() {
         let plot = PlotMeta {
             plot_id: "PLOT-01".to_string(),
-            name: "Petak A".to_string(),
-            latitude: -2.2,
-            longitude: 113.9,
-            area_ha: 1.0,
+            name: "Petak Nanas Gambut".to_string(),
+            latitude: -2.21,
+            longitude: 113.92,
+            area_ha: 1.5,
             plant: "nanas".to_string(),
         };
-        let kep = Kepemilikan::new().tetapkan_lengkap_murni("ESP32-01", "petani_budi", plot);
+        let kepemilikan =
+            Kepemilikan::new().tetapkan_lengkap_murni("esp32-gambut-01", "petani_budi", plot);
 
-        // Budi (Operator & pemilik) boleh Kontrol ESP32-01
-        assert!(otorisasi_aksi_perangkat(
+        assert!(authorize_action(
             "petani_budi",
             &Role::Operator,
             &Aksi::Kontrol,
-            "ESP32-01",
-            &kep
+            "esp32-gambut-01",
+            &kepemilikan
         )
         .is_ok());
 
-        // Andi (Operator tapi BUKAN pemilik ESP32-01) ditolak saat Kontrol ESP32-01
-        assert!(otorisasi_aksi_perangkat(
-            "petani_andi",
+        assert!(authorize_action(
+            "petani_siti",
             &Role::Operator,
             &Aksi::Kontrol,
-            "ESP32-01",
-            &kep
+            "esp32-gambut-01",
+            &kepemilikan
         )
         .is_err());
 
-        // Admin boleh Hapus walaupun pemiliknya petani_budi
-        assert!(otorisasi_aksi_perangkat(
+        assert!(authorize_action(
+            "petani_siti",
+            &Role::Operator,
+            &Aksi::Baca,
+            "esp32-gambut-01",
+            &kepemilikan
+        )
+        .is_err());
+
+        assert!(authorize_action(
             "admin_utama",
             &Role::Admin,
             &Aksi::Hapus,
-            "ESP32-01",
-            &kep
+            "esp32-gambut-01",
+            &kepemilikan
         )
         .is_ok());
     }
