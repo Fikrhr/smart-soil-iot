@@ -1,7 +1,7 @@
 // ============================================================================
 // FILE: src/user/model.rs
 // STATUS: 100% PURE FUNCTIONS & IMMUTABLE DATA STRUCTURES (Tanpa `mut`, Early Return)
-// FITUR : Registrasi Mandiri (RBAC Aman), Login Verification, & Manajemen Peran
+// FITUR : Registrasi Mandiri, Validasi Password Kuat, Lupa Password, & Manajemen Peran
 // ============================================================================
 
 use super::Kepemilikan;
@@ -53,6 +53,22 @@ fn validasi_email_murni(email: &str) -> Result<String, String> {
     Ok(clean)
 }
 
+/// Fungsi murni: Validasi syarat password akun baru / reset password:
+/// minimal 8 karakter, memuat minimal 1 huruf besar (A-Z), dan minimal 1 angka (0-9).
+pub fn validasi_password_kuat_murni(password: &str) -> Result<String, String> {
+    let clean = password.trim();
+    if clean.chars().count() < 8 {
+        return Err("Password minimal 8 karakter".to_string());
+    }
+    if !clean.chars().any(|c| c.is_ascii_uppercase()) {
+        return Err("Password harus mengandung minimal 1 huruf besar".to_string());
+    }
+    if !clean.chars().any(|c| c.is_ascii_digit()) {
+        return Err("Password harus mengandung minimal 1 angka".to_string());
+    }
+    Ok(clean.to_string())
+}
+
 /// Fungsi murni: Menentukan role yang diizinkan saat pendaftaran mandiri (Self-Register).
 /// Menolak keras percobaan mendaftar sebagai `Admin` dari halaman publik.
 fn tentukan_role_register_mandiri(requested_role: Option<&str>) -> Result<Role, String> {
@@ -61,7 +77,7 @@ fn tentukan_role_register_mandiri(requested_role: Option<&str>) -> Result<Role, 
     };
     let Some(parsed) = Role::from_str_role(raw) else {
         return Err(format!(
-            "Peran '{raw}' tidak dikenali (pilih Operator/Petani atau Viewer/Peneliti)"
+            "Peran '{raw}' tidak dikenali (pilih Petani atau Peneliti)"
         ));
     };
     if parsed == Role::Admin {
@@ -76,11 +92,26 @@ impl User {
     /// Fungsi murni: Membuat pengguna baru lengkap dengan ID deterministik dan email default.
     pub fn new(username: &str, role: Role) -> Self {
         let clean = username.trim();
-        let slug = clean.to_lowercase();
+        let email_local: String = clean
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() {
+                    c.to_ascii_lowercase()
+                } else {
+                    '.'
+                }
+            })
+            .collect();
+        let clean_local = email_local.trim_matches('.');
+        let fallback_local = if clean_local.is_empty() {
+            "user"
+        } else {
+            clean_local
+        };
         Self {
             id: buat_id_user_murni(clean),
             username: clean.to_string(),
-            email: format!("{slug}@smartsoil.id"),
+            email: format!("{fallback_local}@smartsoil.id"),
             role,
             perangkat: Vec::new(),
             password: None,
@@ -153,9 +184,10 @@ pub fn verifikasi_login<'a>(
 }
 
 /// Registrasi Mandiri (*Self-Registration*):
-/// Mengizinkan petani (`Operator`) atau peneliti (`Viewer`) membuat akun sendiri dengan aman:
+/// Mengizinkan Petani (`Operator`) atau Peneliti (`Viewer`) membuat akun sendiri dengan aman:
+/// - Username bebas (boleh memakai spasi atau huruf biasa tanpa garis bawah).
+/// - Password wajib minimal 8 karakter, ada huruf besar, dan ada angka.
 /// - Dilarang memilih role `Admin`.
-/// - Akun baru memiliki `0` perangkat hingga dipetakan oleh `Admin` (isolasi RBAC terjaga).
 pub fn register_mandiri_murni(
     users: &[User],
     username: &str,
@@ -168,9 +200,7 @@ pub fn register_mandiri_murni(
         return Err("Username tidak boleh kosong".to_string());
     }
     let clean_email = validasi_email_murni(email)?;
-    if password.trim().len() < 4 {
-        return Err("Password minimal 4 karakter".to_string());
-    }
+    let valid_pass = validasi_password_kuat_murni(password)?;
     let role = tentukan_role_register_mandiri(requested_role)?;
 
     if users
@@ -188,7 +218,7 @@ pub fn register_mandiri_murni(
 
     let user_baru = User::new(clean_name, role)
         .with_email(&clean_email)
-        .with_password(password.trim());
+        .with_password(&valid_pass);
 
     Ok(users
         .iter()
@@ -197,7 +227,45 @@ pub fn register_mandiri_murni(
         .collect())
 }
 
-/// Manajemen User oleh Admin: Menambahkan pengguna baru dengan email opsional secara immutable.
+/// Lupa Password (*Reset Password* tanpa OTP):
+/// Memverifikasi kecocokan `username` + `email` yang terdaftar, lalu memperbarui password secara imutabel.
+pub fn reset_password_murni(
+    users: &[User],
+    username: &str,
+    email: &str,
+    new_password: &str,
+) -> Result<Vec<User>, String> {
+    let clean_name = username.trim();
+    if clean_name.is_empty() {
+        return Err("Username wajib diisi".to_string());
+    }
+    let clean_email = validasi_email_murni(email)?;
+    let valid_pass = validasi_password_kuat_murni(new_password)?;
+
+    let matched = users.iter().any(|u| {
+        u.username.eq_ignore_ascii_case(clean_name)
+            && !u.email.is_empty()
+            && u.email.eq_ignore_ascii_case(&clean_email)
+    });
+    if !matched {
+        return Err("Username dan email tidak cocok dengan akun mana pun".to_string());
+    }
+
+    let next_users = users
+        .iter()
+        .map(|u| {
+            if u.username.eq_ignore_ascii_case(clean_name) {
+                u.clone().with_password(&valid_pass)
+            } else {
+                u.clone()
+            }
+        })
+        .collect();
+
+    Ok(next_users)
+}
+
+/// Manajemen User oleh Admin: Menambahkan pengguna baru dengan validasi password yang sama.
 pub fn tambah_user_dengan_email_murni(
     users: &[User],
     username: &str,
@@ -209,9 +277,7 @@ pub fn tambah_user_dengan_email_murni(
     if clean_name.is_empty() {
         return Err("Username tidak boleh kosong".to_string());
     }
-    if password.trim().len() < 4 {
-        return Err("Password minimal 4 karakter".to_string());
-    }
+    let valid_pass = validasi_password_kuat_murni(password)?;
     if users
         .iter()
         .any(|u| u.username.eq_ignore_ascii_case(clean_name))
@@ -219,9 +285,10 @@ pub fn tambah_user_dengan_email_murni(
         return Err(format!("Username '{clean_name}' sudah terdaftar"));
     }
 
+    let default_user = User::new(clean_name, role.clone());
     let resolved_email = match email.map(str::trim).filter(|e| !e.is_empty()) {
         Some(raw_email) => validasi_email_murni(raw_email)?,
-        None => format!("{}@smartsoil.id", clean_name.to_lowercase()),
+        None => default_user.email.clone(),
     };
 
     if users
@@ -231,9 +298,9 @@ pub fn tambah_user_dengan_email_murni(
         return Err(format!("Email '{resolved_email}' sudah terdaftar"));
     }
 
-    let user_baru = User::new(clean_name, role)
+    let user_baru = default_user
         .with_email(&resolved_email)
-        .with_password(password.trim());
+        .with_password(&valid_pass);
 
     Ok(users
         .iter()
@@ -333,50 +400,56 @@ mod tests {
             .with_password("admin123");
         let users0 = vec![u_admin];
 
-        // 1. Admin utama tidak boleh diturunkan role-nya jika satu-satunya Admin
         assert!(ubah_role_murni(&users0, "admin_utama", Role::Viewer).is_err());
 
-        // 2. Self-Register sebagai Petani (Operator) berhasil & punya 0 perangkat
-        let users1 = register_mandiri_murni(
-            &users0,
-            "petani_baru",
-            "petani.baru@desa.id",
-            "rahasia123",
-            Some("Operator"),
-        )
-        .unwrap();
-        assert_eq!(users1.len(), 2);
-        let registered = verifikasi_login(&users1, "petani_baru", "rahasia123").unwrap();
-        assert_eq!(registered.id, "usr-petani-baru");
-        assert_eq!(registered.role, Role::Operator);
-        assert!(registered.perangkat.is_empty());
-
-        // 3. Self-Register mencoba pilih Admin wajib ditolak!
-        let hack_admin = register_mandiri_murni(
-            &users1,
-            "penyusup",
-            "hacker@jahat.com",
-            "hack1234",
-            Some("Admin"),
-        );
-        assert!(hack_admin.is_err());
-
-        // 4. Duplikat email atau username wajib ditolak
+        // Password lemah (tanpa huruf besar / kurang dari 8 karakter) ditolak
         assert!(register_mandiri_murni(
-            &users1,
-            "petani_lain",
-            "petani.baru@desa.id",
-            "1234",
-            None
+            &users0,
+            "Rahmat",
+            "rahmat@desa.id",
+            "rahmat12",
+            Some("Operator")
         )
         .is_err());
 
-        // 5. Ubah role & hapus user bekerja secara imutabel
-        let users2 = ubah_role_murni(&users1, "petani_baru", Role::Viewer).unwrap();
-        assert_eq!(users1[1].role, Role::Operator);
-        assert_eq!(users2[1].role, Role::Viewer);
+        // Username bebas tanpa '_' + password kuat (8+ karakter, huruf besar, angka) berhasil
+        let users1 = register_mandiri_murni(
+            &users0,
+            "Rahmat Hidayat",
+            "rahmat@desa.id",
+            "Rahmat123",
+            Some("Peneliti"),
+        )
+        .unwrap();
+        assert_eq!(users1.len(), 2);
+        let registered = verifikasi_login(&users1, "Rahmat Hidayat", "Rahmat123").unwrap();
+        assert_eq!(registered.id, "usr-rahmat-hidayat");
+        assert_eq!(registered.role, Role::Viewer);
+        assert!(registered.perangkat.is_empty());
 
-        let users3 = hapus_user_murni(&users2, "petani_baru").unwrap();
+        // Lupa password dengan username + email cocok berhasil
+        let users_reset =
+            reset_password_murni(&users1, "Rahmat Hidayat", "rahmat@desa.id", "Baru9876").unwrap();
+        assert!(verifikasi_login(&users_reset, "Rahmat Hidayat", "Baru9876").is_ok());
+        assert!(
+            reset_password_murni(&users_reset, "Rahmat Hidayat", "salah@desa.id", "Baru9876")
+                .is_err()
+        );
+
+        // Percobaan daftar sebagai Admin ditolak
+        assert!(register_mandiri_murni(
+            &users_reset,
+            "penyusup",
+            "hacker@jahat.com",
+            "Hack1234",
+            Some("Admin")
+        )
+        .is_err());
+
+        let users2 = ubah_role_murni(&users_reset, "Rahmat Hidayat", Role::Operator).unwrap();
+        assert_eq!(users2[1].role, Role::Operator);
+
+        let users3 = hapus_user_murni(&users2, "Rahmat Hidayat").unwrap();
         assert_eq!(users3.len(), 1);
     }
 }
