@@ -11,6 +11,7 @@
 pub mod anomaly;
 pub mod contracts;
 pub mod device;
+pub mod http;
 pub mod pipeline;
 pub mod rbac;
 pub mod retry;

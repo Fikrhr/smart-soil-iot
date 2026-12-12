@@ -11,23 +11,32 @@ use serde::{Deserialize, Serialize};
 pub struct M1Moisture {
     pub status: String,
     pub raw: u16,
-    pub pct: f32,
+    #[serde(default)]
+    pub pct: Option<f32>,
 }
 
 /// Pembacaan suhu DS18B20 dari JSON snapshot firmware ESP32 Modul 1 (`c` bernilai `None` saat `"error"`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct M1Temperature {
     pub status: String,
+    #[serde(default)]
     pub c: Option<f32>,
 }
 
 /// Pembacaan NPK Serial dari JSON snapshot firmware ESP32 Modul 1 (seluruh nilai `None` saat `"timeout"`).
+/// Mendukung field terbaru firmware M1 (`npk_pct`) maupun format lama (`value`, `index`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct M1Npk {
     pub status: String,
+    #[serde(default)]
     pub category_code: Option<u8>,
+    #[serde(default)]
     pub category: Option<String>,
+    #[serde(default)]
+    pub npk_pct: Option<f32>,
+    #[serde(default)]
     pub value: Option<f32>,
+    #[serde(default)]
     pub index: Option<f32>,
 }
 
@@ -37,17 +46,24 @@ pub struct M1Ph {
     pub status: String,
     pub raw_12bit: u16,
     pub adc_10bit: u16,
+    #[serde(default)]
     pub value: Option<f32>,
 }
 
-/// Pembacaan TDS/EC dari JSON snapshot firmware ESP32 Modul 1 (satuan `ec_us_cm` masih dalam µS/cm).
+/// Pembacaan TDS/EC dari JSON snapshot firmware ESP32 Modul 1.
+/// Mendukung format terbaru M1 (`ec_ms_cm` dalam mS/cm) maupun format lama (`ec_us_cm` dalam µS/cm).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct M1TdsEc {
     pub status: String,
     pub raw_12bit: u16,
-    pub voltage: f32,
-    pub ec_us_cm: f32,
-    pub tds_ppm: f32,
+    #[serde(default)]
+    pub voltage: Option<f32>,
+    #[serde(default)]
+    pub ec_ms_cm: Option<f32>,
+    #[serde(default)]
+    pub ec_us_cm: Option<f32>,
+    #[serde(default)]
+    pub tds_ppm: Option<f32>,
     pub temp_compensated: bool,
 }
 
@@ -87,7 +103,7 @@ impl M1Snapshot {
         timestamp_sec: u64,
     ) -> RawReading {
         let moisture_raw = if self.soil_moisture.status == "ok" {
-            self.soil_moisture.pct
+            self.soil_moisture.pct.unwrap_or(-1.0)
         } else {
             -1.0
         };
@@ -98,8 +114,8 @@ impl M1Snapshot {
         };
         let npk_raw = if self.npk.status == "ok" {
             self.npk
-                .index
-                .map(npk_index_to_pct)
+                .npk_pct
+                .or_else(|| self.npk.index.map(npk_index_to_pct))
                 .or(self.npk.value)
                 .unwrap_or(-1.0)
         } else {
@@ -111,7 +127,10 @@ impl M1Snapshot {
             -1.0
         };
         let ec_raw = if self.tds_ec.status == "ok" {
-            ec_us_cm_to_ms_cm(self.tds_ec.ec_us_cm)
+            self.tds_ec
+                .ec_ms_cm
+                .or_else(|| self.tds_ec.ec_us_cm.map(ec_us_cm_to_ms_cm))
+                .unwrap_or(-1.0)
         } else {
             -1.0
         };
