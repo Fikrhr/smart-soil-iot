@@ -45,6 +45,34 @@ export function createPluginsData() {
     },
     pluginRunBusy: false,
     pluginRunResults: null,
+    pluginsRootSource: "",
+    pluginsRootFallback: "",
+    pluginsStoredAvailable: false,
+    pluginStoredForm: {
+      plot_id: "",
+      hours: 24,
+      plant: "",
+      stage: "vegetative",
+    },
+    pluginStoredBusy: false,
+    pluginStoredError: "",
+    pluginStoredResults: null,
+  };
+}
+
+const STORED_HOURS = Object.freeze([
+  Object.freeze({ value: 1, label: "1 jam terakhir" }),
+  Object.freeze({ value: 6, label: "6 jam terakhir" }),
+  Object.freeze({ value: 24, label: "24 jam terakhir" }),
+  Object.freeze({ value: 168, label: "7 hari terakhir" }),
+  Object.freeze({ value: 720, label: "30 hari terakhir" }),
+]);
+
+function runResultsFrom(body) {
+  return {
+    source: body.source || null,
+    analyses: Array.isArray(body.analyses) ? body.analyses : [],
+    recommendations: Array.isArray(body.recommendations) ? body.recommendations : [],
   };
 }
 
@@ -76,6 +104,10 @@ export const pluginsMethods = {
       this.pluginsUnavailable = false;
       this.pluginsLoaded = true;
       this.pluginsRoot = (data && data.root) || "";
+      this.pluginsRootSource = (data && data.root_source) || "";
+      this.pluginsRootFallback = (data && data.root_fallback) || "";
+      this.pluginsStoredAvailable = !!(data && data.stored_readings);
+      this.ensurePluginStoredPlot();
       this.pluginsList = Array.isArray(data && data.plugins) ? data.plugins : [];
       this.pluginsRejected = Array.isArray(data && data.rejected) ? data.rejected : [];
       const drafts = {};
@@ -181,16 +213,91 @@ export const pluginsMethods = {
         this.pluginsError = (res.body && res.body.error) || "Gagal menjalankan plugin aktif.";
         return;
       }
-      const body = res.body || {};
-      this.pluginRunResults = {
-        analyses: Array.isArray(body.analyses) ? body.analyses : [],
-        recommendations: Array.isArray(body.recommendations) ? body.recommendations : [],
-      };
+      this.pluginRunResults = runResultsFrom(res.body || {});
       await this.loadPlugins(true);
     } catch (_) {
       this.pluginsError = "Gagal menghubungi layanan eksekusi plugin.";
     } finally {
       this.pluginRunBusy = false;
+    }
+  },
+  pluginStoredHours: function () {
+    return STORED_HOURS;
+  },
+  pluginPlotOptions: function () {
+    const seen = {};
+    return (this.devices || []).reduce(function (acc, d) {
+      if (!d || !d.plot_id || seen[d.plot_id]) return acc;
+      seen[d.plot_id] = true;
+      const label = (d.name || d.external_id || d.plot_id) + (d.region ? " \u2014 " + d.region : "");
+      return acc.concat([{ plot_id: d.plot_id, label: label, plant: d.plant || "" }]);
+    }, []);
+  },
+  ensurePluginStoredPlot: function () {
+    const options = this.pluginPlotOptions();
+    const form = this.pluginStoredForm;
+    const known = options.some(function (o) { return o.plot_id === form.plot_id; });
+    if (!known && options.length) {
+      form.plot_id = options[0].plot_id;
+      this.syncPluginStoredPlant();
+    }
+  },
+  syncPluginStoredPlant: function () {
+    const form = this.pluginStoredForm;
+    const option = this.pluginPlotOptions().find(function (o) { return o.plot_id === form.plot_id; });
+    if (option && option.plant) form.plant = option.plant;
+  },
+  pluginRootSourceText: function (source) {
+    const map = {
+      argument: "argumen command line",
+      environment: "variabel M6_PLUGIN_DIR",
+      default: "folder bawaan",
+    };
+    return map[source] || "";
+  },
+  pluginRunSourceText: function (source) {
+    if (!source) return "";
+    if (source.kind === "stored") {
+      return "Sumber: database \u00b7 " + source.readings + " pembacaan \u00b7 " +
+        this.formatDateTime(source.from) + " \u2014 " + this.formatDateTime(source.to);
+    }
+    return "Sumber: data contoh \u00b7 " + source.readings + " pembacaan, bukan dari database";
+  },
+  runStoredPlugins: async function () {
+    const form = this.pluginStoredForm;
+    if (!form.plot_id) {
+      this.pluginStoredError = "Pilih petak terlebih dahulu.";
+      return;
+    }
+    this.pluginStoredBusy = true;
+    this.pluginStoredError = "";
+    this.pluginStoredResults = null;
+    try {
+      const payload = {
+        plot_id: form.plot_id,
+        hours: Number(form.hours) || 24,
+        plant: (form.plant || "").trim() || "nanas",
+        stage: form.stage || "vegetative",
+      };
+      const res = await postJson("/api/v1/plugins/run/stored", payload, this.authToken);
+      if (res.status === 404) {
+        this.pluginStoredError = "Belum ada pembacaan tersimpan untuk petak ini pada rentang waktu yang dipilih.";
+        return;
+      }
+      if (res.status === 503) {
+        this.pluginStoredError = "Server belum menyambungkan sumber data tersimpan ke Plugin Manager.";
+        return;
+      }
+      if (!res.ok) {
+        this.pluginStoredError = (res.body && res.body.error) || "Gagal menjalankan plugin pada data tersimpan.";
+        return;
+      }
+      this.pluginStoredResults = runResultsFrom(res.body || {});
+      await this.loadPlugins(true);
+    } catch (_) {
+      this.pluginStoredError = "Gagal menghubungi layanan eksekusi plugin.";
+    } finally {
+      this.pluginStoredBusy = false;
     }
   },
 };
