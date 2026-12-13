@@ -82,8 +82,10 @@ pub fn slope_per_hour(points: &[(DateTime<Utc>, f32)]) -> Option<f32> {
 ///   sensor kapasitif/TDR standar (~±1–2% VWC; FAO-56 / spesifikasi sensor tanah IoT).
 /// - `Temperature` (`0.5 °C/jam`): perubahan < 0.5 °C/jam berada dalam pita resolusi & drift
 ///   termal harian sensor suhu tanah (mis. DS18B20 ±0.5 °C).
-/// - `Npk` (`0.5 %/jam`): skala persentase/indeks hara makro 0–100; deadband 0.5/jam mereduksi
-///   fluktuasi pembacaan sensor NPK tanah.
+/// - `Npk` (`0.5 %/jam`): sensor NPK serial 3-kabel Modul 1 memetakan indeks kesuburan
+///   komposit (`0..300`) secara linear ke skala `0–100%` (`(base + value) / 3.0`), sehingga
+///   resolusi kuantisasi 1 step bulat setara `1/3 ≈ 0.33%`. Deadband `0.5%/jam` (~1.5 step)
+///   menyaring jitter ±1 digit kuantisasi sekaligus selaras dengan skala `0–100%` kelembapan.
 /// - `Ph` (`0.05 unit pH/jam`): rentang biologis pH sangat sempit (0–14, efektif 3.5–8.0) dan
 ///   bersifat logaritmik (Brady & Weil, 2016), sehingga pergeseran 0.05/jam (0.6 unit/12 jam)
 ///   sudah bermakna secara agronomis.

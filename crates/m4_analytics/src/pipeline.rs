@@ -3,7 +3,9 @@
 use chrono::{DateTime, Utc};
 use soil_contracts::{AnalysisResult, Parameter, Provenance, ReadingWindow, Trend};
 
-use crate::analytics::{anomaly, forecast, quality_weighted_confidence, sqi, statistics, trends};
+use crate::analytics::{
+    anomaly, forecast, ordered_finite_series, quality_weighted_confidence, sqi, statistics, trends,
+};
 use crate::error::{Result, SoilError};
 use crate::{ID, VERSION};
 
@@ -16,22 +18,13 @@ const MONITORED_PARAMETERS: [Parameter; 5] = [
     Parameter::Npk,
 ];
 
-/// Ukuran jendela perataan SMA untuk mereduksi jitter noise sensor.
+/// Ukuran jendela perataan SMA untuk mereduksi jitter noise sesaat pada pembacaan sensor.
 const SMA_WINDOW: usize = 3;
 
-/// Mengambil deret parameter yang bernilai finite dan mengurutkannya secara kronologis.
-fn ordered_finite_series(window: &ReadingWindow, param: Parameter) -> Vec<(DateTime<Utc>, f32)> {
-    let mut series: Vec<(DateTime<Utc>, f32)> = window
-        .series(param)
-        .into_iter()
-        .filter(|(_, v)| v.is_finite())
-        .collect();
-    series.sort_by_key(|&(ts, _)| ts);
-    series
-}
-
 /// Menghaluskan deret waktu sensor menggunakan closure SMA murni fungsional.
-/// ponytail: SMA jendela 3 mereduksi noise sesaat; upgrade ke bobot adaptif saat frekuensi sensor dinamis.
+///
+/// Jendela 3 sampel dipilih untuk meredam lonjakan sesaat (*transient jitter*) dengan
+/// latensi respons minimum sebelum perhitungan rata-rata dan regresi tren.
 fn smooth_series(series: &[(DateTime<Utc>, f32)]) -> Vec<(DateTime<Utc>, f32)> {
     if series.len() < SMA_WINDOW {
         return series.to_vec();

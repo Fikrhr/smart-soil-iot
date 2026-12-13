@@ -6,6 +6,8 @@ use soil_contracts::{
     Anomaly, Confidence, Parameter, ReadingWindow, RiskKind, RiskLevel, RiskScore,
 };
 
+use crate::analytics::{ordered_finite_series, sort_by_key_pure};
+
 type Series = Vec<(DateTime<Utc>, f32)>;
 
 // ---------- validasi domain fisik ----------
@@ -86,19 +88,10 @@ impl Default for SalinityConfig {
 
 // ---------- helper ----------
 
-/// Deret satu parameter dari `ReadingWindow`: hanya data usable, nilai finite, dan terurut waktu.
-///
-/// Nilai non-finite dibuang lewat `.filter(...)`, lalu `Vec` lokal diurutkan dengan
-/// `sort_by_key` (*stable sort* bawaan Rust sehingga urutan asli untuk timestamp yang sama
-/// tetap terjaga tanpa perlu `BTreeMap` maupun dua kali `.into_iter()`).
+/// Deret satu parameter dari `ReadingWindow`: hanya data usable, nilai finite, dan terurut waktu
+/// secara murni fungsional lewat `analytics::ordered_finite_series` (tanpa `mut` dan tanpa `BTreeMap`).
 fn series_of(window: &ReadingWindow, p: Parameter) -> Series {
-    let mut series: Series = window
-        .series(p)
-        .into_iter()
-        .filter(|(_, v)| v.is_finite())
-        .collect();
-    series.sort_by_key(|&(ts, _)| ts);
-    series
+    ordered_finite_series(window, p)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -298,19 +291,18 @@ pub fn detect_salinity_stress(window: &ReadingWindow, cfg: &SalinityConfig) -> V
 /// Deteksi semua anomali pada satu `ReadingWindow` (wadah kumpulan bacaan sensor milik
 /// satu petak pada rentang waktu `from..to`, dipanggil oleh `pipeline::process_soil_pipeline`).
 ///
-/// Hasil dari empat detektor digabung lalu diurutkan menurut waktu dengan `sort_by_key`
-/// (*stable sort*, sehingga urutan antar-detektor tetap terjaga bila timestamp identik
-/// tanpa perlu alokasi `BTreeMap`).
+/// Hasil dari empat detektor digabung lalu diurutkan stabil menurut waktu menggunakan
+/// `sort_by_key_pure` (merge sort rekursif murni tanpa `mut` dan tanpa `BTreeMap`,
+/// sehingga urutan antar-detektor tetap terjaga bila timestamp identik).
 pub fn detect_anomalies(window: &ReadingWindow) -> Vec<Anomaly> {
     let ph_cfg = AcidShockConfig::default();
-    let mut anomalies: Vec<Anomaly> = detect_waterlogging(window, &WaterloggingConfig::default())
+    let combined: Vec<Anomaly> = detect_waterlogging(window, &WaterloggingConfig::default())
         .into_iter()
         .chain(detect_acid_shock(window, &ph_cfg))
         .chain(detect_alkaline_shock(window, &ph_cfg))
         .chain(detect_salinity_stress(window, &SalinityConfig::default()))
         .collect();
-    anomalies.sort_by_key(|a| a.ts);
-    anomalies
+    sort_by_key_pure(&combined, &|a| a.ts)
 }
 
 // ---------- skor risiko ----------
