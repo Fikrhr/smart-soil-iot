@@ -10,8 +10,8 @@ mod tests;
 use crate::anomaly::{
     check_anomaly, check_interval, should_trigger_buzzer, validate_and_transform,
 };
-use crate::contracts::{parse_m1_snapshot_json, M3IngestEnvelope, RawReading};
-use crate::device::Registry;
+use crate::contracts::{parse_m1_snapshot_json, M3IngestEnvelope, PlotMeta, RawReading};
+use crate::device::{Device, Registry};
 use crate::retry::{enqueue_after_retry_exhausted, take_reconnect_batch, BufferedItem};
 use crate::user::{Kepemilikan, User};
 use serde::{Deserialize, Serialize};
@@ -76,6 +76,63 @@ pub fn process_m1_snapshot_pure(
     }
 }
 
+/// Langkah 3 (Fungsi Murni): Memastikan perangkat terdaftar di Registry Modul 2.
+#[allow(clippy::result_large_err)]
+pub fn validasi_perangkat_terdaftar<'a>(
+    registry: &'a Registry,
+    device_id: &str,
+) -> Result<&'a Device, PipelineOutcome> {
+    registry
+        .cari(device_id)
+        .ok_or_else(|| PipelineOutcome::Rejected {
+            code: 401,
+            reason: format!("Perangkat '{device_id}' tidak terdaftar di Registry Modul 2"),
+        })
+}
+
+/// Langkah 4 (Fungsi Murni): Memastikan perangkat sudah dipetakan ke pemilik dan PlotMeta Modul 3.
+#[allow(clippy::result_large_err)]
+pub fn validasi_pemetaan_kepemilikan(
+    kepemilikan: &Kepemilikan,
+    device_id: &str,
+) -> Result<(String, PlotMeta), PipelineOutcome> {
+    match (
+        kepemilikan.pemilik(device_id),
+        kepemilikan.plot_of(device_id),
+    ) {
+        (Some(owner), Some(plot_meta)) => Ok((owner.clone(), plot_meta.clone())),
+        _ => Err(PipelineOutcome::Rejected {
+            code: 403,
+            reason: format!("Perangkat '{device_id}' belum dipetakan ke pemilik atau PlotMeta"),
+        }),
+    }
+}
+
+/// Langkah 5 (Fungsi Murni): Memeriksa apakah pengiriman data mematuhi interval sampling perangkat.
+#[allow(clippy::result_large_err)]
+pub fn validasi_interval_sampling(
+    last_sampling_time: &HashMap<String, u64>,
+    device_id: &str,
+    current_timestamp_sec: u64,
+    sampling_interval_sec: u64,
+) -> Result<(), PipelineOutcome> {
+    match last_sampling_time
+        .get(device_id)
+        .filter(|&&last_ts| !check_interval(current_timestamp_sec, last_ts, sampling_interval_sec))
+    {
+        Some(&last_ts) => {
+            let selisih = current_timestamp_sec.saturating_sub(last_ts);
+            Err(PipelineOutcome::Rejected {
+                code: 429,
+                reason: format!(
+                    "Sampling terlalu cepat ({selisih}s < interval {sampling_interval_sec}s). Menghemat baterai 18650 & kuota SIM7000E."
+                ),
+            })
+        }
+        None => Ok(()),
+    }
+}
+
 /// Jantung pipa pemrosesan murni Modul 2 (mendukung HTTP & MQTT).
 pub fn process_sensor_event_with_protocol_pure(
     snapshot: &GatewaySnapshot,
@@ -115,61 +172,26 @@ pub fn process_sensor_event_with_protocol_pure(
     }
 
     // 3. Cek apakah perangkat terdaftar di Registry (Device Identification)
-    let device = match snapshot.registry.cari(&raw.device_id) {
-        Some(d) => d,
-        None => {
-            return (
-                snapshot.clone(),
-                PipelineOutcome::Rejected {
-                    code: 401,
-                    reason: format!(
-                        "Perangkat '{}' tidak terdaftar di Registry Modul 2",
-                        raw.device_id
-                    ),
-                },
-            );
-        }
+    let device = match validasi_perangkat_terdaftar(&snapshot.registry, &raw.device_id) {
+        Ok(d) => d,
+        Err(rejected) => return (snapshot.clone(), rejected),
     };
 
     // 4. Cek pemetaan pemilik & PlotMeta untuk kontrak Modul 3
-    let (owner, plot_meta) = match (
-        snapshot.kepemilikan.pemilik(&raw.device_id),
-        snapshot.kepemilikan.plot_of(&raw.device_id),
-    ) {
-        (Some(o), Some(p)) => (o.clone(), p.clone()),
-        _ => {
-            return (
-                snapshot.clone(),
-                PipelineOutcome::Rejected {
-                    code: 403,
-                    reason: format!(
-                        "Perangkat '{}' belum dipetakan ke pemilik atau PlotMeta",
-                        raw.device_id
-                    ),
-                },
-            );
-        }
-    };
+    let (owner, plot_meta) =
+        match validasi_pemetaan_kepemilikan(&snapshot.kepemilikan, &raw.device_id) {
+            Ok(mapped) => mapped,
+            Err(rejected) => return (snapshot.clone(), rejected),
+        };
 
     // 5. Cek Interval Sampling (Sampling Interval Control)
-    if let Some(&last_ts) = snapshot
-        .last_sampling_time
-        .get(&raw.device_id)
-        .filter(|&&last_ts| {
-            !check_interval(raw.timestamp_sec, last_ts, device.sampling_interval_sec)
-        })
-    {
-        let selisih = raw.timestamp_sec.saturating_sub(last_ts);
-        return (
-            snapshot.clone(),
-            PipelineOutcome::Rejected {
-                code: 429,
-                reason: format!(
-                    "Sampling terlalu cepat ({selisih}s < interval {}s). Menghemat baterai 18650 & kuota SIM7000E.",
-                    device.sampling_interval_sec
-                ),
-            },
-        );
+    if let Err(rejected) = validasi_interval_sampling(
+        &snapshot.last_sampling_time,
+        &raw.device_id,
+        raw.timestamp_sec,
+        device.sampling_interval_sec,
+    ) {
+        return (snapshot.clone(), rejected);
     }
 
     // 6. Validasi & Transformasi Fungsional (RawReading -> SoilReading) + Deteksi Anomali Edge
