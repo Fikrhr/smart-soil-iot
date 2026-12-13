@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>Smart Soil IoT</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2317452f' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 2.7 6.3 9.4A7 7 0 1 0 17.7 9.4Z' fill='%2317452f' fill-opacity='0.14'/%3E%3Cpath d='M12 21v-8'/%3E%3Cpath d='M12 15.5c-2.2 0-3.5-1.5-3.5-3.5 2 0 3.5 1.3 3.5 3.5Z'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
@@ -741,6 +742,10 @@
           </p>
         </div>
         <div class="detail-actions">
+          <span class="m4-freshness-pill" :class="m4SensorFreshness.cls" role="status">
+            <i class="status-dot" :class="m4SensorFreshness.dotCls" aria-hidden="true"></i>
+            <span>{{ m4SensorFreshness.label }}</span>
+          </span>
           <label class="field detail-device-field">
             <span>Perangkat</span>
             <select id="analysisDeviceSelect" name="analysisDeviceSelect" v-model="selectedDeviceId" aria-label="Pilih perangkat untuk analisis">
@@ -785,20 +790,27 @@
 
       <template v-else-if="analysisData">
         <div class="m4-ws" :class="{ 'is-updating': analysisLoading }">
-          <!-- Strip Peringatan Aktif -->
-          <div v-if="activeAlertCounts.total > 0" class="m4-alert-strip" :class="{ critical: fleetSummary.critical > 0 }" role="status">
+          <!-- Strip Peringatan Aktif (tercakup ke petak terpilih atau lintas petak) -->
+          <div v-if="m4AlertBanner" class="m4-alert-strip" :class="{ critical: m4AlertBanner.isCritical, 'cross-plot': m4AlertBanner.isCrossPlot }" role="status">
             <div class="m4-alert-strip-left">
-              <i class="status-dot" :class="fleetSummary.critical > 0 ? 'bad' : 'warn'" aria-hidden="true"></i>
+              <i class="status-dot" :class="m4AlertBanner.isCritical ? 'bad' : 'warn'" aria-hidden="true"></i>
               <span>
+                <span v-if="m4AlertBanner.isCrossPlot" class="m4-cross-label">Peringatan Lintas Petak &middot; </span>
                 <b>
-                  <template v-if="fleetSummary.critical > 0">{{ fleetSummary.critical }} Bahaya</template>
-                  <template v-if="fleetSummary.critical > 0 && fleetSummary.warning > 0"> &middot; </template>
-                  <template v-if="fleetSummary.warning > 0">{{ fleetSummary.warning }} Waspada</template>:
+                  <template v-if="m4AlertBanner.critical > 0">{{ m4AlertBanner.critical }} Bahaya</template>
+                  <template v-if="m4AlertBanner.critical > 0 && m4AlertBanner.warning > 0"> &middot; </template>
+                  <template v-if="m4AlertBanner.warning > 0">{{ m4AlertBanner.warning }} Waspada</template>:
                 </b>
-                {{ alerts.length ? localizeAlertMessage(alerts[0].message) : 'Ada peringatan aktif pada petak ini.' }}
+                {{ m4AlertBanner.message }}
               </span>
             </div>
             <button type="button" class="m4-alert-jump" @click="setTab('peringatan')">Tinjau peringatan</button>
+          </div>
+
+          <!-- Ringkasan Kesimpulan 1 Kalimat -->
+          <div v-if="m4ConclusionBanner" class="m4-conclusion-banner" :class="m4ConclusionBanner.cls" role="status">
+            <i class="status-dot" :class="m4ConclusionBanner.cls" aria-hidden="true"></i>
+            <span>{{ m4ConclusionBanner.text }}</span>
           </div>
 
           <!-- 1. 4-Cell Executive KPI Strip -->
@@ -862,6 +874,13 @@
               </div>
               <strong class="m4-param-val" :class="item.cellCls">{{ item.valText }}</strong>
               <span class="m4-param-slope">{{ item.slopeText }}</span>
+              <div class="m4-range-gauge" :title="item.zoneLabel">
+                <div class="m4-range-track">
+                  <span class="m4-range-opt" :style="{ left: item.optLeftPct + '%', width: item.optWidthPct + '%' }"></span>
+                  <span v-if="item.hasMarker" class="m4-range-marker" :class="item.dotCls || 'ok'" :style="{ left: item.markerPct + '%' }"></span>
+                </div>
+                <span class="m4-range-caption">{{ item.zoneLabel }}</span>
+              </div>
             </div>
           </div>
 
@@ -920,7 +939,7 @@
                         <th>Parameter</th>
                         <th class="num-col">Saat ini</th>
                         <th class="num-col" v-for="h in forecastData.horizons" :key="'mh-' + h.horizon_hours">+{{ h.horizon_hours }} Jam</th>
-                        <th class="num-col">Laju / jam</th>
+                        <th class="num-col">Laju / jam <span class="m4-th-sub">(12j terakhir)</span></th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1008,6 +1027,26 @@
                   </div>
                 </template>
                 <p v-else class="m4-rx-desc">Rekomendasi DSS belum tersedia untuk rentang ini.</p>
+
+                <!-- Panduan Spesifik Tanaman Terpadu (Sistem Pakar) -->
+                <div v-if="m4ExpertReco" class="m4-expert-box">
+                  <div class="m4-rx-top">
+                    <span class="m4-rx-name">
+                      Panduan Tanaman ({{ m4ExpertReco.plant_name || 'Belum diatur' }})
+                    </span>
+                    <span v-if="m4ExpertReco.recommendation" class="tag" :class="expertPriorityMeta(m4ExpertReco.recommendation.priority).cls">
+                      {{ expertPriorityMeta(m4ExpertReco.recommendation.priority).text }}
+                    </span>
+                  </div>
+                  <template v-if="m4ExpertReco.recommendation">
+                    <div class="m4-expert-action">{{ m4ExpertReco.recommendation.action }}</div>
+                    <p class="m4-rx-desc" v-if="m4ExpertReco.recommendation.explanation && m4ExpertReco.recommendation.explanation.length">
+                      {{ localizeExpertText(m4ExpertReco.recommendation.explanation[0]) }}
+                    </p>
+                  </template>
+                  <p v-else class="m4-rx-desc">{{ m4ExpertReco.message || 'Belum ada rekomendasi pakar untuk petak ini.' }}</p>
+                  <button type="button" class="m4-expert-link" @click="setTab('pakar')">Kelola katalog &amp; aturan pakar &rarr;</button>
+                </div>
               </div>
 
               <div class="m4-sub-block">

@@ -158,7 +158,13 @@ impl OrmPlatform {
     /// Membuka koneksi ke PostgreSQL (mis. `postgres://postgres:pass@localhost:5432/smart_soil`)
     /// atau SQLite (`sqlite::memory:`), lalu menyiapkan tabel otomatis lewat ORM Schema.
     pub async fn connect(database_url: &str) -> Result<Self> {
-        Self::connect_with_options(ConnectOptions::new(database_url.to_owned())).await
+        let mut options = ConnectOptions::new(database_url.to_owned());
+        options
+            .max_connections(5)
+            .min_connections(1)
+            .connect_timeout(std::time::Duration::from_secs(10))
+            .acquire_timeout(std::time::Duration::from_secs(15));
+        Self::connect_with_options(options).await
     }
 
     async fn connect_with_options(options: ConnectOptions) -> Result<Self> {

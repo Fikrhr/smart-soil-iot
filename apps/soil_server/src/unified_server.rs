@@ -441,11 +441,14 @@ async fn forecast_plot(
     Query(q): Query<RangeQuery>,
 ) -> Result<Json<ForecastReportDto>, StatusCode> {
     let (from, to) = resolve_range(&q);
-    let window = platform
-        .window(&plot_id, from, to)
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let report = forecast_soil(&window).map_err(|_| StatusCode::BAD_REQUEST)?;
+    let window = platform.window(&plot_id, from, to).await.map_err(|err| {
+        eprintln!("[forecast_plot] gagal membaca window {plot_id}: {err}");
+        StatusCode::INTERNAL_SERVER_ERROR
+    })?;
+    let report = forecast_soil(&window).map_err(|err| {
+        eprintln!("[forecast_plot] gagal menghitung prakiraan {plot_id}: {err}");
+        StatusCode::BAD_REQUEST
+    })?;
     Ok(Json(ForecastReportDto::from(report)))
 }
 
@@ -457,7 +460,10 @@ async fn forecast_device(
     let dev = platform
         .device(&device_id)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .map_err(|err| {
+            eprintln!("[forecast_device] gagal membaca perangkat {device_id}: {err}");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?
         .ok_or(StatusCode::NOT_FOUND)?;
     let plot_id = dev.plot_id.ok_or(StatusCode::NOT_FOUND)?;
     forecast_plot(State(platform), Path(plot_id), Query(q)).await
@@ -469,15 +475,18 @@ async fn prescription_plot(
     Query(q): Query<RangeQuery>,
 ) -> Result<Json<PrescriptionDto>, StatusCode> {
     let (from, to) = resolve_range(&q);
-    let window = platform
-        .window(&plot_id, from, to)
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let window = platform.window(&plot_id, from, to).await.map_err(|err| {
+        eprintln!("[prescription_plot] gagal membaca window {plot_id}: {err}");
+        StatusCode::INTERNAL_SERVER_ERROR
+    })?;
     let cfg = DecisionConfig {
         amendment: AmendmentConfig::peatland(),
         ..Default::default()
     };
-    let rx = prescribe(&window, &cfg).map_err(|_| StatusCode::BAD_REQUEST)?;
+    let rx = prescribe(&window, &cfg).map_err(|err| {
+        eprintln!("[prescription_plot] gagal menghitung preskripsi {plot_id}: {err}");
+        StatusCode::BAD_REQUEST
+    })?;
     Ok(Json(prescription_to_dto(rx)))
 }
 
@@ -489,7 +498,10 @@ async fn prescription_device(
     let dev = platform
         .device(&device_id)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .map_err(|err| {
+            eprintln!("[prescription_device] gagal membaca perangkat {device_id}: {err}");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?
         .ok_or(StatusCode::NOT_FOUND)?;
     let plot_id = dev.plot_id.ok_or(StatusCode::NOT_FOUND)?;
     prescription_plot(State(platform), Path(plot_id), Query(q)).await

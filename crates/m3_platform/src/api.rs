@@ -15,8 +15,8 @@ use axum::{Json, Router};
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use soil_contracts::{
-    Alert, AnalysisResult, Analyzer, ContractError, DeviceId, Parameter, PlotId, ReadingSource,
-    SoilReading,
+    Alert, AlertLevel, AlertSink, AnalysisResult, Analyzer, ContractError, DeviceId, Parameter,
+    PlotId, ReadingSource, RiskKind, RiskLevel, SoilReading,
 };
 use std::sync::Arc;
 
@@ -667,13 +667,80 @@ struct IngestResult {
     inserted: bool,
 }
 
+fn risk_alert_label(kind: RiskKind) -> &'static str {
+    match kind {
+        RiskKind::Waterlogging => "Risiko genangan air",
+        RiskKind::Dryness => "Risiko kekeringan",
+        RiskKind::PhShift => "Risiko pergeseran pH",
+        RiskKind::EcAnomaly => "Risiko anomali EC",
+    }
+}
+
+async fn maybe_raise_alerts(state: &AppState, plot_id: PlotId, now: DateTime<Utc>) {
+    let Some(analyzer) = state.analyzer.as_ref() else {
+        return;
+    };
+    let Ok(window) = state
+        .platform
+        .window(&plot_id, now - Duration::hours(2), now)
+        .await
+    else {
+        return;
+    };
+    let Ok(analysis) = analyzer.analyze(&window).await else {
+        return;
+    };
+    let existing = state.platform.alerts_for(&plot_id).await.unwrap_or_default();
+    let cooldown = Duration::seconds(OVERVIEW_ALERT_COOLDOWN_SECS);
+
+    let candidates: Vec<Alert> = analysis
+        .risks
+        .iter()
+        .filter_map(|risk| {
+            let level = match risk.level {
+                RiskLevel::Critical => AlertLevel::Critical,
+                RiskLevel::High => AlertLevel::Warning,
+                RiskLevel::Low | RiskLevel::Medium => return None,
+            };
+            let pct = (risk.score.clamp(0.0, 1.0) * 100.0).round() as u32;
+            let status_txt = if level == AlertLevel::Critical {
+                "kritis"
+            } else {
+                "tinggi"
+            };
+            let message = format!("{} {} ({}%)", risk_alert_label(risk.kind), status_txt, pct);
+            let is_recent_dup = existing.iter().any(|prev| {
+                prev.level == level
+                    && prev.message == message
+                    && (now - prev.ts).abs() < cooldown
+            });
+            (!is_recent_dup).then(|| Alert {
+                plot_id,
+                ts: now,
+                level,
+                message,
+                provenance: analysis.provenance.clone(),
+            })
+        })
+        .collect();
+
+    for alert in candidates {
+        let _ = state.platform.raise(alert).await;
+    }
+}
+
 async fn post_reading(
     State(s): State<AppState>,
     headers: HeaderMap,
     Json(reading): Json<SoilReading>,
 ) -> Result<(StatusCode, Json<IngestResult>), ApiError> {
     check_token(&s, &headers)?;
+    let plot_id = reading.plot_id;
+    let ts = reading.ts;
     let inserted = s.platform.ingest_checked(reading).await?;
+    if inserted {
+        maybe_raise_alerts(&s, plot_id, ts).await;
+    }
     let status = if inserted {
         StatusCode::ACCEPTED
     } else {
