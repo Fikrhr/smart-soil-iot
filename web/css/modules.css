@@ -644,7 +644,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1.62fr) minmax(300px, 1fr);
   gap: 18px;
-  align-items: start;
+  align-items: stretch;
 }
 
 .m4-panel-flush {
@@ -920,10 +920,104 @@
 .m4-stack-panel {
   display: flex;
   flex-direction: column;
+  height: 100%;
 }
 
 .m4-sub-block {
   padding: 16px 18px;
+}
+
+.m4-sub-block.m4-sub-grow {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.m4-sqi-scale {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.m4-sqi-track {
+  position: relative;
+  display: flex;
+  height: 8px;
+  border-radius: 999px;
+  overflow: visible;
+  background: var(--inset);
+}
+
+.m4-sqi-seg {
+  height: 100%;
+}
+
+.m4-sqi-seg.crit { width: 40%; background: color-mix(in srgb, var(--seg-bad) 45%, transparent); border-radius: 999px 0 0 999px; }
+.m4-sqi-seg.mod { width: 25%; background: color-mix(in srgb, var(--seg-warn) 45%, transparent); }
+.m4-sqi-seg.good { width: 20%; background: color-mix(in srgb, var(--seg-ok) 40%, transparent); }
+.m4-sqi-seg.exc { width: 15%; background: color-mix(in srgb, var(--seg-ok) 75%, transparent); border-radius: 0 999px 999px 0; }
+
+.m4-sqi-pin {
+  position: absolute;
+  top: 50%;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  border: 2px solid var(--card);
+  box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.22);
+}
+
+.m4-sqi-pin.now { background: var(--accent-strong); z-index: 2; }
+.m4-sqi-pin.proj { background: var(--seg-warn); z-index: 1; }
+
+.m4-sqi-legend {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.m4-sqi-markers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.m4-sqi-markers strong {
+  color: var(--text);
+  font-family: var(--font-mono);
+}
+
+.m4-profile-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line);
+}
+
+.m4-profile-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.m4-profile-item span {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.m4-profile-item strong {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
 }
 
 .m4-sub-block + .m4-sub-block {

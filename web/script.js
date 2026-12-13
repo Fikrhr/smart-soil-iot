@@ -146,6 +146,9 @@ if (!window.Vue) {
           rangeTo: now.toISOString(),
           tab: "ringkasan",
           sidebarOpen: false,
+          sidebarCollapsed: (function () {
+            try { return localStorage.getItem("soil_sidebar_collapsed") === "1"; } catch (_) { return false; }
+          })(),
           detailSeries: null,
           compareParam: "moisture",
           compareSeries: {},
@@ -382,7 +385,7 @@ if (!window.Vue) {
           const from = parseInputDate(this.alertFromInput);
           const to = parseInputDate(this.alertToInput);
           const fromMs = from ? from.getTime() : -Infinity;
-          const toMs = to ? to.getTime() : Infinity;
+          const toMs = this.alertPreset === "custom" && to ? to.getTime() + 59999 : Infinity;
           const selected = this.alertDeviceFilter === "all" ? null :
             this.devices.find(function (d) { return d.device_id === self.alertDeviceFilter; }) || null;
           const rows = this.alerts.filter(function (alert) {
@@ -1484,6 +1487,17 @@ if (!window.Vue) {
           this.sidebarOpen = false;
           this.dismissM2Msg();
         },
+        toggleSidebarCollapsed: function () {
+          this.sidebarCollapsed = !this.sidebarCollapsed;
+          try {
+            window.localStorage.setItem("soil_sidebar_collapsed", this.sidebarCollapsed ? "1" : "0");
+          } catch (_) {}
+          setTimeout(() => {
+            if (this._forecastChart) this._forecastChart.resize();
+            if (this._historyChart) this._historyChart.resize();
+            if (this._compareChart) this._compareChart.resize();
+          }, 270);
+        },
         toggleTheme: function () {
           this.theme = this.theme === "dark" ? "light" : "dark";
           document.documentElement.dataset.theme = this.theme;
@@ -2084,6 +2098,16 @@ if (!window.Vue) {
     ArrowLeft: [
       ["path", { d: "m12 19-7-7 7-7" }],
       ["path", { d: "M19 12H5" }],
+    ],
+    PanelLeftClose: [
+      ["rect", { width: "18", height: "18", x: "3", y: "3", rx: "2" }],
+      ["path", { d: "M9 3v18" }],
+      ["path", { d: "m16 15-3-3 3-3" }],
+    ],
+    PanelLeftOpen: [
+      ["rect", { width: "18", height: "18", x: "3", y: "3", rx: "2" }],
+      ["path", { d: "M9 3v18" }],
+      ["path", { d: "m14 9 3 3-3 3" }],
     ],
   };
 
