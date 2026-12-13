@@ -23,7 +23,8 @@ select:hover { border-color: var(--accent); }
 
 
 .app-main {
-  max-width: 1320px;
+  width: 100%;
+  max-width: 1680px;
   margin: 0 auto;
   padding: 22px 24px 60px;
 }
@@ -337,7 +338,18 @@ code {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 4px;
+}
+
+.kpi-head .metric-label {
+  font-size: 10.5px;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+
+.kpi-head .tag {
+  padding: 2px 7px;
+  font-size: 10.5px;
 }
 
 .kpi-value {

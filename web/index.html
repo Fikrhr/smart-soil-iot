@@ -129,7 +129,7 @@
   </div>
 
   <!-- ==================== DASHBOARD TERPADU (UI M3 VUE 3 + KONTROL RBAC M2) ==================== -->
-  <div v-else class="app-shell">
+  <div v-else class="app-shell" :class="{ 'sidebar-collapsed': sidebarCollapsed }">
   <aside class="sidebar" :class="{ open: sidebarOpen }" aria-label="Navigasi utama">
     <div class="sidebar-brand">
       <span class="logo" aria-hidden="true">
@@ -176,6 +176,12 @@
       <div class="topbar-left">
         <button type="button" class="menu-toggle" @click="sidebarOpen = true" aria-label="Buka menu" :aria-expanded="sidebarOpen">
           <lucide-icon name="Menu" :size="18"></lucide-icon>
+        </button>
+        <button type="button" class="sidebar-toggle" @click="toggleSidebarCollapsed"
+          :aria-label="sidebarCollapsed ? 'Tampilkan sidebar' : 'Sembunyikan sidebar'"
+          :title="sidebarCollapsed ? 'Tampilkan sidebar' : 'Sembunyikan sidebar'"
+          :aria-expanded="sidebarCollapsed ? 'false' : 'true'">
+          <lucide-icon :name="sidebarCollapsed ? 'PanelLeftOpen' : 'PanelLeftClose'" :size="18"></lucide-icon>
         </button>
         <div class="topbar-title">
           <strong>{{ activeTabLabel }}</strong>
@@ -1043,6 +1049,56 @@
                     <div class="m4-bar" role="progressbar" :aria-valuenow="pct(r.score)" aria-valuemin="0" aria-valuemax="100" :aria-label="riskLabel(r.kind)">
                       <i v-if="pct(r.score) > 0" :style="{ width: pct(r.score) + '%', background: riskLevelMeta(r.level).color }"></i>
                     </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="m4-sub-block m4-sub-grow" v-if="m4ExecKpi">
+                <div class="m4-sqi-scale">
+                  <div class="m4-sub-head" style="margin-bottom:4px;">
+                    <h2>Skala Kualitas Tanah (SQI)</h2>
+                    <span class="mono-num small muted">0&ndash;100</span>
+                  </div>
+                  <div class="m4-sqi-track" role="img" :aria-label="'Skor SQI saat ini ' + m4ExecKpi.sqiVal + ' dari 100'">
+                    <span class="m4-sqi-seg crit"></span>
+                    <span class="m4-sqi-seg mod"></span>
+                    <span class="m4-sqi-seg good"></span>
+                    <span class="m4-sqi-seg exc"></span>
+                    <span v-if="m4ExecKpi.sqiVal !== '\u2014'" class="m4-sqi-pin now"
+                      :style="{ left: Math.max(0, Math.min(100, parseFloat(m4ExecKpi.sqiVal) || 0)) + '%' }"
+                      :title="'SQI saat ini: ' + m4ExecKpi.sqiVal"></span>
+                    <span v-if="forecastSqi24h" class="m4-sqi-pin proj"
+                      :style="{ left: forecastSqi24h.scorePct + '%' }"
+                      :title="'Proyeksi +24j: ' + forecastSqi24h.scoreText"></span>
+                  </div>
+                  <div class="m4-sqi-legend">
+                    <span>Kritis &lt;40</span>
+                    <span>Sedang</span>
+                    <span>Baik</span>
+                    <span>&ge;85</span>
+                  </div>
+                  <div class="m4-sqi-markers">
+                    <span><i class="status-dot ok" aria-hidden="true"></i> Saat ini: <strong>{{ m4ExecKpi.sqiVal }}</strong></span>
+                    <span v-if="forecastSqi24h"><i class="status-dot warn" aria-hidden="true"></i> Proyeksi +24j: <strong>{{ forecastSqi24h.scoreText }}</strong></span>
+                  </div>
+                </div>
+
+                <div class="m4-profile-grid">
+                  <div class="m4-profile-item">
+                    <span>Target Kelembapan</span>
+                    <strong>70% VWC</strong>
+                  </div>
+                  <div class="m4-profile-item">
+                    <span>Zona Akar DSS</span>
+                    <strong>25 cm</strong>
+                  </div>
+                  <div class="m4-profile-item">
+                    <span>Target pH Gambut</span>
+                    <strong>3,5&ndash;5,5</strong>
+                  </div>
+                  <div class="m4-profile-item">
+                    <span>Komoditas Petak</span>
+                    <strong>{{ plantName(selectedDevice) }}</strong>
                   </div>
                 </div>
               </div>
