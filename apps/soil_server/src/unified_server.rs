@@ -17,6 +17,7 @@ use axum::routing::get;
 use axum::{Json, Router};
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 
 use m2_gateway::contracts::PlotMeta as M2PlotMeta;
 use m2_gateway::http::{build_router as build_m2_router, DeviceProvisionHook, M2HttpState};
