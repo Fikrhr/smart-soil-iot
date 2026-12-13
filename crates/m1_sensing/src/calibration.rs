@@ -183,6 +183,8 @@ impl Calibration {
                 gain: 0.001,
                 offset: 0.0,
             },
+            // moisture, temperature, dan ph memakai Linear::IDENTITY (gain = 1.0, offset = 0.0)
+            // karena satuannya sudah sesuai kontrak.
             ..Self::default()
         }
     }
