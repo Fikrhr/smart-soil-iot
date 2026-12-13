@@ -49,6 +49,35 @@ Sesuai spesifikasi `pbl-fp-2026` dan `docs/architecture.md`, `m4_analytics` beri
 - **Brady, N. C. & Weil, R. R. (2016).** *The Nature and Properties of Soils* (15th ed.); **Havlin et al. (2014).** *Soil Fertility and Fertilizers* (8th ed.). (Skala logaritmik pH, kapasitas sangga tekstur tanah, dosis kapur dolomit & belerang elemental).
 - **Hyndman, R. J. & Athanasopoulos, G. (2021).** *Forecasting: Principles and Practice* (3rd ed.). (Regresi tren OLS, EMA, dan pelebaran margin ketidakpastian proporsional `√h`).
 
+
+### Referensi tambahan: deteksi anomali dan skor risiko (`analytics/anomaly.rs`)
+
+Ditambahkan Anggota 4 (13 Des 2026). Batas parameter mengacu ke jurnal, sedangkan aturan pengolahan
+(durasi, jumlah bacaan, label risiko) ditetapkan tim sebagai nilai awal dan akan dikalibrasi di tanah gambut.
+Hanya Kartiwa dkk. (2026) yang sudah dicek langsung ke artikelnya. Sumber lain dicek lewat ringkasan dan perlu
+dibuka ulang sebelum dikutip.
+
+**Batas parameter**
+
+- **Manalu, Sabrina & Sari (2024).** *E3S Web of Conferences* 519. pH gambut cenderung 3 sampai 5 (terukur 4,42 sampai 4,68 di Humbang Hasundutan). Dasar rentang pH wajar untuk skor `PhShift`. Dukungan: sedang, karena membahas pH alami, bukan batas risiko. https://www.e3s-conferences.org/articles/e3sconf/pdf/2024/49/e3sconf_talenta2024_03009.pdf
+- **Kartiwa dkk. (2026).** *Fire* 9(1):24. Ambang risiko kebakaran 0,374 m3/m3 (rendah) dan 0,322 m3/m3 (tinggi), kadar air volume, dari satu lokasi di Sumatera Selatan. Pembanding batas kering untuk skor `Dryness`. Dukungan: sedang, karena konteksnya kebakaran, bukan kebutuhan tanaman. https://www.mdpi.com/2571-6255/9/1/24
+- **Sajarwan, Jaya & Banuwa (2021).** *Journal of Tropical Soils* 26(1). Kadar air jenuh gambut Sebangau sekitar 80 sampai 88%. Alasan ambang genangan 85% (hampir jenuh). Dukungan: sedang, karena tidak membahas genangan secara langsung. https://journal.unila.ac.id/index.php/tropicalsoil/article/download/406/pdf
+- **El-Ramady dkk. (2024).** *Soil Systems* 8(1):11. Jagung turun cepat di sekitar 2 dS/m (= 2 mS/cm). Acuan ambang salinitas 2,0. Dukungan: lemah, karena bukan khusus gambut. https://www.mdpi.com/2571-8789/8/1/11
+- **Behera dkk.** *Frontiers in Plant Science* (tahun terbit dicek di halaman artikel). Banyak sayuran peka garam mulai sekitar 1 sampai 2,5 dS/m. Acuan EC 1,0 sebagai awal skor `EcAnomaly`. Dukungan: lemah, karena untuk sayuran secara umum. https://www.frontiersin.org/journals/plant-science/articles/10.3389/fpls.2021.787292/xml
+- **Comakli, E. & Turgut, B. (2021).** *Soil & Water Research* 16(4). Fungsi skor linear 0 sampai 1 (Tabel 6). Dasar bentuk rumus skor risiko, arahnya dibalik (1 = paling berisiko). Dukungan: sedang. https://swr.agriculturejournals.cz/pdfs/swr/2021/04/05.pdf
+
+**Teori aturan pengolahan (angka persisnya ditetapkan tim)**
+
+- **Genangan harus bertahan 30 menit.** Dampak genangan bergantung pada lamanya. Literatur menghitung dalam hari, jadi 30 menit adalah peringatan dini. Zhang dkk. (2025), *Frontiers in Plant Science*. https://pmc.ncbi.nlm.nih.gov/articles/PMC11866847/
+- **pH berubah 0,8 dalam 60 menit.** Tanah organik punya daya sangga (buffer) pH, sehingga perubahan besar dan cepat tidak wajar. Khaleel & Anderson (2025), *Soil pH*, Iowa State University. https://iastate.pressbooks.pub/isudp-2025-201/chapter/ph-base-saturation/
+- **Garam tinggi 2 bacaan berturut-turut.** Konfirmasi beberapa bacaan mengurangi alarm palsu. Souza dkk. (2026), *Sensors* 26(12), studi turbin angin yang menyarankan sekitar 3 sampai 5 bacaan. https://www.mdpi.com/1424-8220/26/12/3896
+- **Label risiko 0,30 / 0,60 / 0,85.** Skor angka dikelompokkan menjadi tingkat risiko. Krisper (2021), arXiv 2103.05440 (pracetak). https://arxiv.org/pdf/2103.05440
+
+**Ditetapkan tim (belum ada sumber untuk angka persisnya):** durasi genangan 30 menit, perubahan pH 0,8 dalam
+60 menit, garam tinggi harus terbaca 2 bacaan berturut-turut, titik mulai skor genangan 75%, dan label risiko
+Low / Medium / High / Critical (batas 0,30 / 0,60 / 0,85). Satuan kelembapan sensor (persen volume atau skala
+kering-basah) perlu dikonfirmasi ke M1 sebelum dibandingkan dengan jurnal.
+
 ---
 
 ## Aturan Pengembangan
