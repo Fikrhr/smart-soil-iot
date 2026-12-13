@@ -12,6 +12,7 @@ pub mod anomaly;
 pub mod contracts;
 pub mod device;
 pub mod http;
+pub mod http_rbac;
 pub mod m3_forwarder;
 pub mod pipeline;
 pub mod rbac;

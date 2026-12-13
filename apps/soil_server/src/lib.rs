@@ -3,6 +3,8 @@
 //! Modul tidak saling mengenal; semuanya bertemu di sini lewat trait `soil_contracts`.
 //! Jika sebuah modul diganti implementasinya, cukup ubah `App::new`.
 
+pub mod unified_server;
+
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};

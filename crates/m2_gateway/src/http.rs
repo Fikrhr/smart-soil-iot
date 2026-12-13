@@ -4,12 +4,14 @@
 //! Endpoint utama M1 -> M2: `POST /api/v1/m2/snapshot` (default listen di `0.0.0.0:8080`).
 //! Target otomatis M2 -> M3: `M3_BASE_URL` (default `http://127.0.0.1:3000`).
 
+use std::collections::HashMap;
 use std::sync::{
     atomic::{AtomicU64, Ordering},
     Arc, Mutex,
 };
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use async_trait::async_trait;
 use axum::{
     extract::{Json, State},
     http::{HeaderMap, StatusCode},
@@ -19,7 +21,7 @@ use axum::{
 };
 use serde::Serialize;
 
-use crate::contracts::{M1Snapshot, M3IngestEnvelope};
+use crate::contracts::{M1Snapshot, M3IngestEnvelope, PlotMeta};
 use crate::device::Registry;
 use crate::m3_forwarder::M3Forwarder;
 use crate::pipeline::{
@@ -28,11 +30,22 @@ use crate::pipeline::{
 };
 use crate::retry::enqueue_after_retry_exhausted;
 
+/// Hook asinkron opsional agar server bersama (`soil_server`) dapat menyinkronkan
+/// pendaftaran/penghapusan perangkat M2 langsung ke penyimpanan Modul 3 tanpa
+/// `m2_gateway` perlu meng-import crate `m3_platform`.
+#[async_trait]
+pub trait DeviceProvisionHook: Send + Sync {
+    async fn on_device_provisioned(&self, device_id: &str, name: &str, plot: &PlotMeta);
+}
+
 #[derive(Clone)]
 pub struct M2HttpState {
     pub snapshot: Arc<Mutex<GatewaySnapshot>>,
     pub seq: Arc<AtomicU64>,
     pub m3_forwarder: Option<M3Forwarder>,
+    pub sessions: Arc<Mutex<HashMap<String, String>>>,
+    pub session_counter: Arc<AtomicU64>,
+    pub provision_hook: Option<Arc<dyn DeviceProvisionHook>>,
 }
 
 impl M2HttpState {
@@ -41,6 +54,9 @@ impl M2HttpState {
             snapshot: Arc::new(Mutex::new(snapshot)),
             seq: Arc::new(AtomicU64::new(1)),
             m3_forwarder: None,
+            sessions: Arc::new(Mutex::new(HashMap::new())),
+            session_counter: Arc::new(AtomicU64::new(1)),
+            provision_hook: None,
         }
     }
 
@@ -51,6 +67,13 @@ impl M2HttpState {
     pub fn with_m3_forwarder(self, forwarder: Option<M3Forwarder>) -> Self {
         Self {
             m3_forwarder: forwarder,
+            ..self
+        }
+    }
+
+    pub fn with_provision_hook(self, hook: Option<Arc<dyn DeviceProvisionHook>>) -> Self {
+        Self {
+            provision_hook: hook,
             ..self
         }
     }
@@ -102,10 +125,11 @@ pub fn resolve_registered_device_id(registry: &Registry, requested: &str) -> Str
         .unwrap_or_else(|| trimmed.to_string())
 }
 
-/// Membangun router Axum untuk endpoint `POST /api/v1/m2/snapshot`.
+/// Membangun router Axum Modul 2 (`POST /api/v1/m2/snapshot` + Auth/RBAC `/api/auth/*`, `/api/state`, `/api/devices/*`, `/api/users/*`).
 pub fn build_router(state: M2HttpState) -> Router {
     Router::new()
         .route("/api/v1/m2/snapshot", post(post_m1_snapshot_handler))
+        .merge(crate::http_rbac::build_rbac_routes())
         .with_state(state)
 }
 

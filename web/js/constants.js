@@ -164,7 +164,7 @@ export const TABS = Object.freeze([
   Object.freeze({
     key: "perangkat_m2",
     group: "manage",
-    label: "Kontrol Perangkat",
+    label: "Kontrol & Perangkat",
     roles: Object.freeze(["Admin", "Operator"]),
     icon: "M12 6V4m0 16v-2m8-6h2M2 12h2m13.66 5.66l1.41 1.41M4.93 4.93l1.41 1.41m11.32 0l1.41-1.41M4.93 19.07l1.41-1.41M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
   }),
