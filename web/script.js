@@ -100,10 +100,14 @@ if (!window.Vue) {
         {
           authToken: saved.token,
           authUser: saved.user,
+          authMode: "login",
           demoAvailable: false,
           loginNotice: "",
+          loginSuccess: "",
           loginUsername: "",
           loginPassword: "",
+          registerForm: { username: "", email: "", password: "", role: "Operator" },
+          forgotForm: { username: "", email: "", new_password: "" },
           loginBusy: false,
           loginError: "",
           m2State: { network_online: true, devices: [], offline_buffer: [], users: [] },
@@ -115,17 +119,17 @@ if (!window.Vue) {
           ownerDrafts: {},
           roleDrafts: {},
           regForm: {
-            device_id: "",
-            nama: "",
-            tipe: "",
-            initial_interval_sec: 20,
-            owner_username: "",
+            device_id: "esp32-gambut-02",
+            nama: "Alat Sensor Blok B",
+            tipe: "ESP32 + Wi-Fi HTTP",
+            initial_interval_sec: 15,
+            owner_username: "petani_siti",
             plot_id: "",
-            plot_name: "",
-            plant: "",
-            area_ha: 1.0,
+            plot_name: "Lahan Gambut Blok B",
+            plant: "padi",
+            area_ha: 1.4,
           },
-          newUserForm: { username: "", password: "", role: "Operator" },
+          newUserForm: { username: "", email: "", password: "", role: "Operator" },
           devices: [],
           overview: null,
           alerts: [],
@@ -973,9 +977,24 @@ if (!window.Vue) {
           this.slidePresetWindowIfActive();
           this.loadAll({ silent: true });
         },
+        roleLabel: function (role) {
+          if (role === "Operator") return "Petani";
+          if (role === "Viewer") return "Peneliti";
+          if (role === "Admin") return "Admin";
+          return role || "-";
+        },
+        switchAuthMode: function (mode) {
+          this.authMode = mode;
+          this.loginError = "";
+          this.loginSuccess = "";
+          if (mode === "forgot" && this.loginUsername && !this.forgotForm.username) {
+            this.forgotForm.username = this.loginUsername;
+          }
+        },
         enterDemoMode: function () {
           this.loginError = "";
           this.loginNotice = "";
+          this.loginSuccess = "";
           this.authToken = "demo";
           this.authUser = { username: "Mode Demo", role: "Viewer" };
           const allowed = this.visibleTabs.map(function (t) { return t.key; });
@@ -989,14 +1008,14 @@ if (!window.Vue) {
           this.loginBusy = true;
           this.loginError = "";
           this.loginNotice = "";
+          this.loginSuccess = "";
           try {
             const res = await postJson("/api/auth/login", {
               username: this.loginUsername,
               password: this.loginPassword,
             });
             if (res.status === 404) {
-              this.demoAvailable = true;
-              this.loginError = "Layanan autentikasi akun tidak aktif pada server demo ini. Gunakan tombol Mode Demo di bawah untuk melanjutkan.";
+              this.loginError = "Server autentikasi belum aktif. Jalankan server utama bersama dengan perintah: cargo run -p soil_server";
               return;
             }
             if (res.status >= 500) {
@@ -1016,6 +1035,72 @@ if (!window.Vue) {
             await this.loadAll();
           } catch (_) {
             this.loginError = "Gagal terhubung ke server autentikasi. Periksa koneksi jaringan lalu coba lagi.";
+          } finally {
+            this.loginBusy = false;
+          }
+        },
+        registerAccount: async function () {
+          if (this.loginBusy) return;
+          this.loginBusy = true;
+          this.loginError = "";
+          this.loginNotice = "";
+          this.loginSuccess = "";
+          try {
+            const res = await postJson("/api/auth/register", {
+              username: this.registerForm.username,
+              email: this.registerForm.email,
+              password: this.registerForm.password,
+              role: this.registerForm.role,
+            });
+            if (res.status === 404) {
+              this.loginError = "Server pendaftaran belum aktif. Jalankan server utama bersama dengan perintah: cargo run -p soil_server";
+              return;
+            }
+            if (!res.ok || !res.body || !res.body.success || !res.body.token || !res.body.user) {
+              this.loginError = (res.body && res.body.message) || "Pendaftaran gagal.";
+              return;
+            }
+            this.authToken = res.body.token;
+            this.authUser = res.body.user;
+            saveStoredSession(this.authToken, this.authUser);
+            this.registerForm = { username: "", email: "", password: "", role: "Operator" };
+            this.authMode = "login";
+            this.tab = "ringkasan";
+            this.dismissM2Msg();
+            await this.loadAll();
+          } catch (_) {
+            this.loginError = "Gagal terhubung ke server registrasi. Periksa koneksi jaringan lalu coba lagi.";
+          } finally {
+            this.loginBusy = false;
+          }
+        },
+        resetPassword: async function () {
+          if (this.loginBusy) return;
+          this.loginBusy = true;
+          this.loginError = "";
+          this.loginNotice = "";
+          this.loginSuccess = "";
+          try {
+            const res = await postJson("/api/auth/forgot-password", {
+              username: this.forgotForm.username,
+              email: this.forgotForm.email,
+              new_password: this.forgotForm.new_password,
+            });
+            if (res.status === 404) {
+              this.loginError = "Server belum aktif. Jalankan server utama bersama dengan perintah: cargo run -p soil_server";
+              return;
+            }
+            if (!res.ok || !res.body || !res.body.success) {
+              this.loginError = (res.body && res.body.message) || "Gagal memperbarui password.";
+              return;
+            }
+            this.loginUsername = this.forgotForm.username;
+            this.loginPassword = "";
+            this.forgotForm = { username: "", email: "", new_password: "" };
+            this.authMode = "login";
+            this.loginSuccess = res.body.message || "Password berhasil diperbarui. Silakan masuk.";
+          } catch (_) {
+            this.loginError = "Gagal terhubung ke server. Periksa koneksi jaringan lalu coba lagi.";
           } finally {
             this.loginBusy = false;
           }
@@ -1043,6 +1128,7 @@ if (!window.Vue) {
           this.error = "";
           this.errorDetail = "";
           this.loginError = "";
+          this.loginSuccess = "";
           this.loginNotice = notice || "";
           this.dismissM2Msg();
           saveStoredSession("", null);
@@ -1085,6 +1171,9 @@ if (!window.Vue) {
           (st.users || []).forEach((u) => {
             rDrafts[u.username] = u.role;
           });
+          if (!this.regForm.owner_username && st.users && st.users.length) {
+            this.regForm.owner_username = st.users[0].username;
+          }
           this.intervalDrafts = iDrafts;
           this.ownerDrafts = oDrafts;
           this.roleDrafts = rDrafts;
@@ -1128,36 +1217,53 @@ if (!window.Vue) {
             onConfirm: () => this.runM2Action("/api/devices/delete", { device_id: dev.id }),
           };
         },
-        registerDevice: function () {
+        registerDevice: async function () {
           const f = this.regForm;
-          if (!String(f.device_id || "").trim() || !String(f.nama || "").trim()) {
-            this.showM2Msg("ID Perangkat dan Nama Perangkat wajib diisi.", "error");
+          const cleanId = String(f.device_id || "").trim();
+          const cleanName = String(f.nama || "").trim() || cleanId;
+          if (!cleanId) {
+            this.showM2Msg("Kode Alat wajib diisi.", "error");
             return;
           }
-          this.runM2Action("/api/devices/register", {
-            device_id: f.device_id.trim(),
-            nama: f.nama.trim(),
-            tipe: f.tipe.trim(),
-            initial_interval_sec: Number(f.initial_interval_sec) || 20,
-            owner_username: f.owner_username,
+          const cleanPlotId = String(f.plot_id || "").trim() ||
+            ("PLOT-" + cleanId.toUpperCase().replace(/[^A-Z0-9-]+/g, "-"));
+          const cleanPlotName = String(f.plot_name || "").trim() || ("Lahan " + cleanName);
+          const cleanPlant = String(f.plant || "").trim() || "tanaman gambut";
+          const owner = f.owner_username ||
+            (this.m2State.users && this.m2State.users.length ? this.m2State.users[0].username : "");
+          const ok = await this.runM2Action("/api/devices/register", {
+            device_id: cleanId,
+            nama: cleanName,
+            tipe: String(f.tipe || "").trim() || "ESP32 + Wi-Fi HTTP",
+            initial_interval_sec: Number(f.initial_interval_sec) || 15,
+            owner_username: owner,
             plot_meta: {
-              plot_id: f.plot_id.trim(),
-              name: f.plot_name.trim(),
+              plot_id: cleanPlotId,
+              name: cleanPlotName,
               latitude: -2.21,
               longitude: 113.92,
               area_ha: Number(f.area_ha) || 1.0,
-              plant: f.plant.trim(),
+              plant: cleanPlant,
             },
           });
+          if (ok) {
+            const nextNum = (this.m2State.devices ? this.m2State.devices.length : 1) + 1;
+            this.regForm.device_id = "esp32-gambut-0" + nextNum;
+            this.regForm.nama = "Alat Sensor Blok " + String.fromCharCode(64 + Math.min(nextNum, 26));
+            this.regForm.plot_id = "";
+            this.regForm.plot_name = "Lahan Gambut Blok " + String.fromCharCode(64 + Math.min(nextNum, 26));
+          }
         },
         addUser: async function () {
           const ok = await this.runM2Action("/api/users/add", {
             username: this.newUserForm.username,
+            email: this.newUserForm.email || null,
             password: this.newUserForm.password,
             role: this.newUserForm.role,
           });
           if (ok) {
             this.newUserForm.username = "";
+            this.newUserForm.email = "";
             this.newUserForm.password = "";
           }
         },
@@ -1178,7 +1284,7 @@ if (!window.Vue) {
           }
           this.confirmDialog = {
             title: "Hapus Pengguna " + u.username + "?",
-            message: "Akun dengan peran " + u.role + " ini akan dihapus permanen dan sesi aktifnya dihentikan.",
+            message: "Akun dengan peran " + this.roleLabel(u.role) + " ini akan dihapus permanen dan sesi aktifnya dihentikan.",
             confirmLabel: "Ya, Hapus Pengguna",
             onConfirm: () => this.runM2Action("/api/users/delete", { username: u.username }),
           };
@@ -1277,10 +1383,9 @@ if (!window.Vue) {
             ]);
             if (token !== this._loadToken) return;
 
-            const devices = Array.isArray(results[0]) ? results[0] : [];
-            this.devices = devices;
-            this.overview = results[1] || null;
-            this.alerts = Array.isArray(results[2]) ? results[2] : [];
+            let devices = Array.isArray(results[0]) ? results[0] : [];
+            let overview = results[1] || null;
+            let alerts = Array.isArray(results[2]) ? results[2] : [];
             if (results[3]) {
               this.m2State = results[3];
               if (results[3].current_user) {
@@ -1288,7 +1393,31 @@ if (!window.Vue) {
                 saveStoredSession(this.authToken, this.authUser);
               }
               if (!silent) this.syncM2Drafts(results[3]);
+              const allowedIds = (results[3].devices || []).map(function (d) {
+                return String(d.id || "").toLowerCase();
+              });
+              devices = devices.filter(function (d) {
+                const id = String(d.device_id || "").toLowerCase();
+                const ext = String(d.external_id || "").toLowerCase();
+                return allowedIds.indexOf(id) !== -1 || (ext && allowedIds.indexOf(ext) !== -1);
+              });
+              const allowedPlots = devices
+                .map(function (d) { return d.plot_id; })
+                .filter(Boolean);
+              if (overview && Array.isArray(overview.plots)) {
+                overview = Object.assign({}, overview, {
+                  plots: overview.plots.filter(function (p) {
+                    return p && p.plot && allowedPlots.indexOf(p.plot.plot_id) !== -1;
+                  }),
+                });
+              }
+              alerts = alerts.filter(function (a) {
+                return a && allowedPlots.indexOf(a.plot_id) !== -1;
+              });
             }
+            this.devices = devices;
+            this.overview = overview;
+            this.alerts = alerts;
 
             const stillThere = devices.some((d) => d.device_id === this.selectedDeviceId);
             if (!stillThere) this.selectedDeviceId = devices.length ? devices[0].device_id : "";

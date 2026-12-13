@@ -355,6 +355,105 @@
   border: 1px solid var(--line);
 }
 
+.auth-mode-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 4px;
+  margin-bottom: 16px;
+  border-radius: 10px;
+  background: var(--inset);
+  border: 1px solid var(--line);
+}
+
+.auth-mode-btn {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13.5px;
+  font-weight: 600;
+  padding: 8px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.auth-mode-btn.active {
+  background: var(--card);
+  color: var(--text);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+.m2-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.m2-link-btn {
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: var(--accent);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.m2-link-btn:hover {
+  text-decoration: underline;
+}
+
+.m2-field-hint {
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.m2-forgot-head {
+  display: grid;
+  gap: 4px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+}
+
+.m2-forgot-head h2 {
+  margin: 0;
+  font-size: 16px;
+  color: var(--text);
+}
+
+.m2-forgot-head p {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.m2-btn-full {
+  width: 100%;
+}
+
+.m2-device-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.m2-card-section {
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: 6px;
+}
+
+.m2-section-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
 
 /* ============================================================================
    MODUL 4: TAB ANALISIS & REKOMENDASI (LAYOUT M4 + TEMA UTAMA M3)

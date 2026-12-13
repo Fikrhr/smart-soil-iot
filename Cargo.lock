@@ -1874,6 +1874,8 @@ dependencies = [
 name = "soil_server"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
+ "axum",
  "chrono",
  "m1_sensing",
  "m2_gateway",
@@ -1881,8 +1883,11 @@ dependencies = [
  "m4_analytics",
  "m5_expert",
  "m6_plugin",
+ "serde",
+ "serde_json",
  "soil_contracts",
  "tokio",
+ "uuid",
 ]
 
 [[package]]
