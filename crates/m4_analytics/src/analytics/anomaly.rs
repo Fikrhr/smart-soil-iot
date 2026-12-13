@@ -95,45 +95,21 @@ struct Run {
     peak: f32,
 }
 
-/// Memperpanjang rentetan aktif atau memulai rentetan baru saat sampel memenuhi predikat.
-fn extend_or_start_run(cur: Option<Run>, ts: DateTime<Utc>, value: f32) -> Run {
-    match cur {
-        Some(r) => Run {
-            end: ts,
-            count: r.count + 1,
-            peak: r.peak.max(value),
-            ..r
-        },
-        None => Run {
-            start: ts,
-            end: ts,
-            count: 1,
-            peak: value,
-        },
-    }
-}
-
-/// Menutup rentetan aktif (bila ada) dan memindahkannya ke daftar rentetan selesai.
-fn flush_run(done: Vec<Run>, cur: Option<Run>) -> (Vec<Run>, Option<Run>) {
-    match cur {
-        Some(r) => (done.into_iter().chain([r]).collect(), None),
-        None => (done, None),
-    }
-}
-
 /// Cari rentetan sampel berurutan yang memenuhi syarat `pred`.
+///
+/// `chunk_by` memotong deret setiap kali hasil `pred` berubah; potongan yang lolos
+/// dijadikan satu `Run`.
 fn find_runs(series: &Series, pred: impl Fn(f32) -> bool) -> Vec<Run> {
-    let (done, last) =
-        series
-            .iter()
-            .fold((Vec::<Run>::new(), None::<Run>), |(done, cur), &(ts, v)| {
-                if pred(v) {
-                    (done, Some(extend_or_start_run(cur, ts, v)))
-                } else {
-                    flush_run(done, cur)
-                }
-            });
-    done.into_iter().chain(last).collect()
+    series
+        .chunk_by(|a, b| pred(a.1) == pred(b.1))
+        .filter(|group| pred(group[0].1))
+        .map(|group| Run {
+            start: group[0].0,
+            end: group[group.len() - 1].0,
+            count: group.len(),
+            peak: group.iter().map(|&(_, v)| v).fold(f32::MIN, f32::max),
+        })
+        .collect()
 }
 
 // ---------- tiga detektor ----------
@@ -383,9 +359,9 @@ fn make_score(kind: RiskKind, raw: f32, confidence: Confidence) -> RiskScore {
 ///
 /// Pemakaian angka tersebut sebagai batas skor adalah tafsiran tim dan perlu dikalibrasi.
 ///
-/// Catatan gaya fungsional (`.chain(ph_risk).chain(ec_risk)`):
+/// Catatan gaya fungsional (`.chain([ph_risk, ec_risk].into_iter().flatten())`):
 /// Di Rust, `Option<T>` mengimplementasikan `IntoIterator` (0 elemen jika `None`, 1 elemen
-/// jika `Some`). Dua pemanggilan `.chain(...)` menggabungkan risiko pH dan EC yang bersifat
+/// jika `Some`). `flatten` membuang yang kosong, lalu satu `.chain(...)` menggabungkan risiko pH dan EC yang bersifat
 /// opsional ke array `[Waterlogging, Dryness]` secara murni tanpa mutasi `Vec::push`.
 pub fn evaluate_risks_with(
     inputs: &RiskInputs,
@@ -407,8 +383,7 @@ pub fn evaluate_risks_with(
         make_score(RiskKind::Dryness, dry, confidence),
     ]
     .into_iter()
-    .chain(ph_risk)
-    .chain(ec_risk)
+    .chain([ph_risk, ec_risk].into_iter().flatten())
     .collect()
 }
 
