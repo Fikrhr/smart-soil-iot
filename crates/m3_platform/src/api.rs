@@ -690,7 +690,11 @@ async fn maybe_raise_alerts(state: &AppState, plot_id: PlotId, now: DateTime<Utc
     let Ok(analysis) = analyzer.analyze(&window).await else {
         return;
     };
-    let existing = state.platform.alerts_for(&plot_id).await.unwrap_or_default();
+    let existing = state
+        .platform
+        .alerts_for(&plot_id)
+        .await
+        .unwrap_or_default();
     let cooldown = Duration::seconds(OVERVIEW_ALERT_COOLDOWN_SECS);
 
     let candidates: Vec<Alert> = analysis
@@ -710,9 +714,7 @@ async fn maybe_raise_alerts(state: &AppState, plot_id: PlotId, now: DateTime<Utc
             };
             let message = format!("{} {} ({}%)", risk_alert_label(risk.kind), status_txt, pct);
             let is_recent_dup = existing.iter().any(|prev| {
-                prev.level == level
-                    && prev.message == message
-                    && (now - prev.ts).abs() < cooldown
+                prev.level == level && prev.message == message && (now - prev.ts).abs() < cooldown
             });
             (!is_recent_dup).then(|| Alert {
                 plot_id,
