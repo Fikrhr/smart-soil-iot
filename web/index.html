@@ -1810,6 +1810,9 @@
         <div>
           <h1>Plugin Manager</h1>
           <p class="muted">Kelola ekstensi analitik dan model prakiraan yang terpasang pada sistem.</p>
+          <p class="muted small" v-if="pluginsRoot" style="margin:4px 0 0;word-break:break-all;">
+            Folder plugin: <code>{{ pluginsRoot }}</code><span v-if="pluginRootSourceText(pluginsRootSource)"> ({{ pluginRootSourceText(pluginsRootSource) }})</span>
+          </p>
         </div>
         <div class="detail-actions">
           <button type="button" class="btn btn-apply" @click="rescanPlugins" :disabled="pluginsBusy">
@@ -1824,6 +1827,10 @@
       <div v-if="pluginsError" class="banner error" role="alert">
         <span>{{ pluginsError }}</span>
         <button type="button" class="btn-retry sm" @click="loadPlugins()">Coba lagi</button>
+      </div>
+
+      <div v-if="pluginsRootFallback" class="banner info" role="status">
+        <span>Folder plugin yang diatur tidak dapat dipakai, memakai folder bawaan: {{ pluginsRootFallback }}</span>
       </div>
 
       <div v-if="pluginsUnavailable" class="state-card empty compact">
@@ -1902,8 +1909,9 @@
           <div class="card-head">
             <div>
               <h2>Try the enabled plugins</h2>
-              <p class="muted small">Uji langsung seluruh plugin berstatus <code>enabled</code> dengan contoh pembacaan sensor.</p>
+              <p class="muted small">Uji langsung seluruh plugin berstatus <code>enabled</code> dengan contoh pembacaan sensor. Data dibuat di browser dari nilai di bawah, tidak dibaca dari atau disimpan ke database.</p>
             </div>
+            <span class="tag warn">Data contoh</span>
           </div>
           <form class="m6-try-form" @submit.prevent="runEnabledPlugins">
             <div class="m2-field">
@@ -1948,6 +1956,7 @@
           </form>
 
           <div class="m6-run-results" v-if="pluginRunResults">
+            <div class="banner info" style="margin:0;" v-if="pluginRunResults.source">{{ pluginRunSourceText(pluginRunResults.source) }}</div>
             <template v-if="(pluginRunResults.analyses && pluginRunResults.analyses.length) || (pluginRunResults.recommendations && pluginRunResults.recommendations.length)">
               <div class="m6-run-item" v-for="a in pluginRunResults.analyses" :key="'an-' + a.plugin">
                 <b>Analysis by {{ a.plugin }}</b>
@@ -1979,6 +1988,87 @@
             </template>
             <p v-else class="muted small" style="margin:0;">Tidak ada plugin analitik yang berstatus enabled.</p>
           </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Jalankan pada data tersimpan</h2>
+              <p class="muted small">Jalankan seluruh plugin berstatus <code>enabled</code> pada pembacaan sensor yang tersimpan di database untuk petak dan rentang waktu yang dipilih.</p>
+            </div>
+            <span class="tag info">Database</span>
+          </div>
+          <div v-if="!pluginsStoredAvailable" class="state-card empty compact">
+            <p>Server belum menyambungkan sumber data tersimpan ke Plugin Manager.</p>
+          </div>
+          <template v-else>
+            <form class="m6-try-form" @submit.prevent="runStoredPlugins">
+              <div class="m2-field">
+                <label for="m6StoredPlot">Petak</label>
+                <select id="m6StoredPlot" name="plot" v-model="pluginStoredForm.plot_id" @change="syncPluginStoredPlant">
+                  <option v-if="!pluginPlotOptions().length" value="" disabled>Belum ada petak</option>
+                  <option v-for="o in pluginPlotOptions()" :key="'m6plot-' + o.plot_id" :value="o.plot_id">{{ o.label }}</option>
+                </select>
+              </div>
+              <div class="m2-field">
+                <label for="m6StoredHours">Rentang waktu</label>
+                <select id="m6StoredHours" name="hours" v-model.number="pluginStoredForm.hours">
+                  <option v-for="h in pluginStoredHours()" :key="'m6h-' + h.value" :value="h.value">{{ h.label }}</option>
+                </select>
+              </div>
+              <div class="m2-field">
+                <label for="m6StoredPlant">Tanaman</label>
+                <input id="m6StoredPlant" name="plant" type="text" v-model="pluginStoredForm.plant" placeholder="nanas" />
+              </div>
+              <div class="m2-field">
+                <label for="m6StoredStage">Fase tumbuh</label>
+                <select id="m6StoredStage" name="stage" v-model="pluginStoredForm.stage">
+                  <option v-for="st in growthStages" :key="'m6sst-' + st.key" :value="st.key">{{ st.label }}</option>
+                </select>
+              </div>
+              <div class="m2-field">
+                <button type="submit" class="m2-btn-primary" :disabled="pluginStoredBusy || !pluginStoredForm.plot_id">
+                  {{ pluginStoredBusy ? 'Menjalankan...' : 'Jalankan pada data tersimpan' }}
+                </button>
+              </div>
+            </form>
+            <div v-if="pluginStoredError" class="banner error" role="alert" style="margin:12px 0 0;">
+              <span>{{ pluginStoredError }}</span>
+            </div>
+            <div class="m6-run-results" v-if="pluginStoredResults">
+              <div class="banner info" style="margin:0;" v-if="pluginStoredResults.source">{{ pluginRunSourceText(pluginStoredResults.source) }}</div>
+              <template v-if="(pluginStoredResults.analyses && pluginStoredResults.analyses.length) || (pluginStoredResults.recommendations && pluginStoredResults.recommendations.length)">
+                <div class="m6-run-item" v-for="a in pluginStoredResults.analyses" :key="'san-' + a.plugin">
+                  <b>Analysis by {{ a.plugin }}</b>
+                  <div v-if="a.error" class="banner error" style="margin:6px 0 0;">{{ a.error }}</div>
+                  <template v-else-if="a.result">
+                    <div class="muted small">{{ a.result.sample_count }} samples &middot; method <code>{{ a.result.provenance ? a.result.provenance.method : '-' }}</code></div>
+                    <ul>
+                      <li v-for="(rk, ri) in a.result.risks" :key="ri">
+                        {{ riskLabel(rk.kind) }}: <b>{{ riskLevelMeta(rk.level).text }}</b> (skor {{ formatNumber(rk.score, 2) }}, keyakinan {{ formatNumber(rk.confidence, 2) }})
+                      </li>
+                      <li v-if="!a.result.risks || !a.result.risks.length">Tidak ada risiko dilaporkan.</li>
+                    </ul>
+                  </template>
+                </div>
+
+                <div class="m6-run-item" v-for="(rc, rci) in pluginStoredResults.recommendations" :key="'src-' + rc.plugin + '-' + rci">
+                  <b>Recommendation by {{ rc.plugin }}</b> <span class="muted small" v-if="rc.input">(input: {{ rc.input }})</span>
+                  <div v-if="rc.error" class="banner error" style="margin:6px 0 0;">{{ rc.error }}</div>
+                  <template v-else-if="rc.result">
+                    <div style="margin-top:4px;">
+                      <b>{{ rc.result.action }}</b> &middot; prioritas {{ expertPriorityMeta(rc.result.priority).text }} &middot; keyakinan {{ formatNumber(rc.result.confidence, 2) }}
+                    </div>
+                    <ul v-if="rc.result.explanation && rc.result.explanation.length">
+                      <li v-for="(line, li) in rc.result.explanation" :key="li">{{ localizeExpertText(line) }}</li>
+                    </ul>
+                    <div class="muted small" style="margin-top:4px;">Rules: {{ formatFiredRules(rc.result.fired_rules) }}</div>
+                  </template>
+                </div>
+              </template>
+              <p v-else class="muted small" style="margin:0;">Tidak ada plugin analitik yang berstatus enabled.</p>
+            </div>
+          </template>
         </div>
 
         <div class="card" v-if="pluginsRejected.length">
