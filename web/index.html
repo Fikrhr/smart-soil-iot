@@ -8,7 +8,7 @@
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2317452f' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 2.7 6.3 9.4A7 7 0 1 0 17.7 9.4Z' fill='%2317452f' fill-opacity='0.14'/%3E%3Cpath d='M12 21v-8'/%3E%3Cpath d='M12 15.5c-2.2 0-3.5-1.5-3.5-3.5 2 0 3.5 1.3 3.5 3.5Z'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
@@ -269,93 +269,280 @@
       </div>
     </div>
 
-    <!-- TAB 1: RINGKASAN -->
+    <!-- TAB 1: RINGKASAN (COCKPIT KONDISI LAHAN YANG LEGA & MUDAH DIBACA) -->
     <section v-show="tab === 'ringkasan' && viewState === 'ready'" class="tab-panel">
-      <div class="section-head">
+      <div class="section-head cockpit-head">
         <div>
-          <h1>Ringkasan Kondisi Tanah</h1>
-          <p class="muted">Pantau status koneksi, pembacaan terbaru, dan profil petak lahan setiap perangkat. Buka riwayat untuk melihat tren parameter.</p>
+          <h1>{{ selectedPlot ? selectedPlot.name : (selectedRow ? selectedRow.device.name : 'Ringkasan Kondisi Tanah') }}</h1>
+          <div class="cockpit-meta-row" v-if="selectedRow">
+            <span class="cockpit-crop-pill">
+              <lucide-icon name="Sprout" :size="13"></lucide-icon>
+              {{ selectedPlantName }}
+            </span>
+            <span class="cockpit-dot" aria-hidden="true">&middot;</span>
+            <span>{{ selectedRow.device.region || 'Kalimantan' }}</span>
+            <span class="cockpit-dot" aria-hidden="true">&middot;</span>
+            <span class="mono-num">{{ selectedPlot ? formatArea(selectedPlot.area_ha) : '\u2014' }}</span>
+            <span class="cockpit-dot" aria-hidden="true">&middot;</span>
+            <span>Zona akar 25 cm</span>
+            <span class="cockpit-dot" aria-hidden="true">&middot;</span>
+            <span class="cockpit-fleet-inline">
+              <i class="status-dot" :class="fleetSummary.offline ? 'bad' : (fleetSummary.stale ? 'warn' : 'ok')" aria-hidden="true"></i>
+              <b>{{ fleetSummary.online }}/{{ fleetSummary.total }}</b> sensor online
+            </span>
+          </div>
+        </div>
+        <div class="detail-actions" v-if="devices.length > 0">
+          <label class="field detail-device-field" v-if="devices.length > 1">
+            <span>Petak / Perangkat</span>
+            <select id="summaryDeviceSelect" name="summaryDeviceSelect" v-model="selectedDeviceId" aria-label="Pilih perangkat pada ringkasan">
+              <option v-for="d in devices" :key="'sum-' + d.device_id" :value="d.device_id">{{ d.name }} ({{ externalId(d) }})</option>
+            </select>
+          </label>
+          <button type="button" class="btn btn-back" @click="setTab('analisis')">
+            Analisis Lengkap &rarr;
+          </button>
         </div>
       </div>
 
-      <div class="fleet-bar" role="status" aria-label="Ringkasan status armada dan peringatan">
-        <span class="fleet-item">
-          <i class="status-dot" :class="fleetSummary.offline ? 'bad' : (fleetSummary.stale ? 'warn' : 'ok')" aria-hidden="true"></i>
-          <b>{{ fleetSummary.online }}/{{ fleetSummary.total }}</b> Online
-        </span>
-        <span class="fleet-sep" aria-hidden="true">&middot;</span>
-        <button type="button" class="fleet-link" @click="setTab('peringatan')">
-          <span class="fleet-item" :class="{ 'is-bad': fleetSummary.critical > 0 }">
-            <i class="status-dot bad" v-if="fleetSummary.critical > 0" aria-hidden="true"></i>
-            <b>{{ fleetSummary.critical }}</b> Bahaya
-          </span>
-        </button>
-        <span class="fleet-sep" aria-hidden="true">&middot;</span>
-        <button type="button" class="fleet-link" @click="setTab('peringatan')">
-          <span class="fleet-item" :class="{ 'is-warn': fleetSummary.warning > 0 }">
-            <i class="status-dot warn" v-if="fleetSummary.warning > 0" aria-hidden="true"></i>
-            <b>{{ fleetSummary.warning }}</b> Waspada
-          </span>
-        </button>
-      </div>
+      <template v-if="selectedRow">
+        <!-- Strip Sensor Aktif di Puncak agar Perangkat & Status Langsung Terlihat -->
+        <div class="card cockpit-sensor-strip">
+          <div class="cockpit-sensor-left">
+            <span class="cockpit-sensor-icon" aria-hidden="true">
+              <lucide-icon name="Cpu" :size="18"></lucide-icon>
+            </span>
+            <div>
+              <div class="cockpit-sensor-title">
+                <strong>{{ selectedRow.device.name }}</strong>
+                <code>{{ externalId(selectedRow.device) }}</code>
+              </div>
+              <span class="muted small">
+                <template v-if="selectedRow.latest && selectedRow.latest.ts">
+                  Pembacaan terakhir {{ formatDateTime(selectedRow.latest.ts) }} ({{ timeAgo(selectedRow.latest.ts) }})
+                </template>
+                <template v-else>Belum ada pembacaan layak pakai untuk perangkat ini.</template>
+              </span>
+            </div>
+          </div>
+          <div class="cockpit-sensor-right">
+            <span v-if="selectedRow.status.cls !== 'ok'" class="tag" :class="selectedRow.status.cls">{{ selectedRow.status.text }}</span>
+            <span v-else class="quiet-label"><i class="status-dot ok" aria-hidden="true"></i>{{ selectedRow.status.text }}</span>
+            <span v-if="selectedRow.quality.cls !== 'ok'" class="tag" :class="selectedRow.quality.cls">{{ selectedRow.quality.text }}</span>
+            <span v-else class="quiet-label"><i class="status-dot ok" aria-hidden="true"></i>{{ selectedRow.quality.text }}</span>
+            <button type="button" class="cond-link-btn" @click="openDevice(selectedRow.device.device_id)">
+              Detail &amp; Riwayat &rarr;
+            </button>
+          </div>
+        </div>
 
-      <div class="summary-list">
-        <div class="summary-layout" v-for="row in conditionRows" :key="row.device.device_id">
-          <div class="card">
-            <div class="card-head">
+        <div v-if="selectedRow.latest && (selectedRow.status.key === 'offline' || selectedRow.status.key === 'stale')" class="stale-notice" role="status">
+          <lucide-icon name="Info" :size="16"></lucide-icon>
+          <span>Perangkat {{ selectedRow.status.text.toLowerCase() }} &mdash; data yang ditampilkan adalah pembacaan terakhir ({{ timeAgo(selectedRow.latest.ts) }}), bukan kondisi langsung saat ini.</span>
+        </div>
+
+        <!-- Baris 1: Hero Kondisi Tanah (Kiri) + Tindakan Hari Ini (Kanan) -->
+        <div class="cockpit-row" :class="{ 'is-stale': selectedRow.status.key === 'offline' || selectedRow.status.key === 'stale' }">
+          <!-- KIRI: Kelembapan, SQI, Gauge Zona, + 4 Parameter -->
+          <article class="card cockpit-panel cockpit-hero-card">
+            <div class="cockpit-panel-head">
               <div>
-                <h2>{{ row.device.name }}</h2>
-                <p class="muted small">
-                  ID: <code>{{ externalId(row.device) }}</code>
-                  <template v-if="row.latest && row.latest.ts"> &middot; Pembacaan terakhir: {{ formatDateTime(row.latest.ts) }} ({{ timeAgo(row.latest.ts) }})</template>
+                <h2>Kondisi Tanah Saat Ini</h2>
+                <p class="muted small">Kelembapan zona akar, indeks kualitas gambut (SQI), dan 4 indikator utama.</p>
+              </div>
+              <span v-if="summaryMoistureGauge.zoneCls !== 'ok'" class="tag" :class="summaryMoistureGauge.zoneCls">{{ summaryMoistureGauge.zoneText }}</span>
+              <span v-else class="quiet-label"><i class="status-dot ok" aria-hidden="true"></i>{{ summaryMoistureGauge.zoneText }}</span>
+            </div>
+
+            <div class="cockpit-hero-body">
+              <div class="cockpit-hero-numbers">
+                <div class="cockpit-main-stat">
+                  <span class="cockpit-stat-label">Kelembapan Tanah</span>
+                  <strong class="cockpit-big-val mono-num">{{ summaryMoistureGauge.valText }}</strong>
+                </div>
+                <div class="cockpit-sqi-stat" v-if="m4ExecKpi">
+                  <span class="cockpit-stat-label">Kualitas Tanah (SQI)</span>
+                  <div class="cockpit-sqi-row">
+                    <strong class="cockpit-sqi-val mono-num">{{ m4ExecKpi.sqiVal }}</strong>
+                    <span class="cockpit-sqi-den">/ 100</span>
+                    <span class="tag" :class="m4ExecKpi.sqiBadge.cls">{{ m4ExecKpi.sqiBadge.text }}</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Soft 3-Zone Segmented Moisture Scale -->
+              <div class="cockpit-gauge">
+                <div class="cockpit-gauge-track" role="img" :aria-label="'Kelembapan ' + summaryMoistureGauge.valText + ', ' + summaryMoistureGauge.zoneText">
+                  <span class="cg-seg cg-dry"></span>
+                  <span class="cg-seg cg-opt"></span>
+                  <span class="cg-seg cg-wet"></span>
+                  <span v-if="summaryMoistureGauge.hasVal" class="cg-needle" :style="{ left: summaryMoistureGauge.pctPos + '%' }"></span>
+                </div>
+                <div class="cockpit-gauge-labels">
+                  <span>Kering &lt;45%</span>
+                  <span class="cg-opt-lbl">Optimal 45&ndash;75%</span>
+                  <span>Jenuh &gt;85%</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- 4 Parameter Terkini (Hairline Strip Menyatu, Nol Card-in-Card) -->
+            <div class="cockpit-param-strip">
+              <div class="cockpit-param-cell" v-for="m in selectedRow.metrics.filter(x => x.key !== 'moisture')" :key="'cp-' + m.key">
+                <div class="cockpit-param-top">
+                  <span class="cockpit-param-name">{{ param[m.key].short }}</span>
+                  <span v-if="m.level.cls !== 'ok'" class="tag" :class="m.level.cls">{{ m.level.text }}</span>
+                  <span v-else class="quiet-label"><i class="status-dot ok" aria-hidden="true"></i>Normal</span>
+                </div>
+                <strong class="cockpit-param-val mono-num">{{ formatValue(m.key, m.value) }}</strong>
+              </div>
+            </div>
+          </article>
+
+          <!-- KANAN: Tindakan Hari Ini (M4 Kuantitatif + M5 Pakar) -->
+          <article class="card cockpit-panel cockpit-action-card">
+            <div class="cockpit-panel-head">
+              <div>
+                <h2>Tindakan Hari Ini</h2>
+                <p class="muted small">Rekomendasi irigasi, pH gambut, &amp; panduan {{ selectedPlantName }}.</p>
+              </div>
+              <span v-if="m4ExecKpi" class="tag" :class="m4ExecKpi.dssBadge.cls">{{ m4ExecKpi.dssBadge.text }}</span>
+            </div>
+
+            <div class="cockpit-action-body">
+              <div v-if="prescriptionError" class="cockpit-rx-box neutral">
+                <strong>Rekomendasi takaran belum tersedia</strong>
+                <p class="muted small">{{ prescriptionError }}</p>
+              </div>
+
+              <template v-else-if="prescriptionData">
+                <div v-if="prescriptionData.irrigation || prescriptionData.amendment" class="cockpit-rx-list">
+                  <div class="cockpit-rx-box warn" v-if="prescriptionData.irrigation">
+                    <div class="cockpit-rx-top">
+                      <span>Irigasi Zona Akar</span>
+                      <span class="tag warn">Perlu penyiraman</span>
+                    </div>
+                    <strong class="cockpit-rx-val mono-num">
+                      {{ formatNumber(prescriptionData.irrigation.water_volume_liters_per_m2, 1) }} L/m&sup2;
+                      &middot; {{ formatNumber(prescriptionData.irrigation.recommended_duration_minutes, 0) }} menit
+                    </strong>
+                    <p class="muted small">{{ localizeText(prescriptionData.irrigation.reason) }}</p>
+                  </div>
+
+                  <div class="cockpit-rx-box warn" v-if="prescriptionData.amendment">
+                    <div class="cockpit-rx-top">
+                      <span>Ameliorasi pH Gambut</span>
+                      <span class="tag warn">{{ prescriptionData.amendment.action_label }}</span>
+                    </div>
+                    <strong class="cockpit-rx-val mono-num">
+                      {{ formatNumber(prescriptionData.amendment.grams_per_m2, 0) }} g/m&sup2;
+                      (target pH {{ formatNumber(prescriptionData.amendment.target_ph, 1) }})
+                    </strong>
+                    <p class="muted small">{{ localizeText(prescriptionData.amendment.rationale) }}</p>
+                  </div>
+                </div>
+
+                <div v-else class="cockpit-rx-box ok">
+                  <div class="cockpit-ok-row">
+                    <lucide-icon name="CheckCircle2" :size="18"></lucide-icon>
+                    <div>
+                      <strong>Kondisi tanah sesuai target</strong>
+                      <p class="muted small">Tidak ada penyiraman atau pengapuran darurat yang diperlukan saat ini.</p>
+                    </div>
+                  </div>
+                </div>
+              </template>
+
+              <div v-else class="cockpit-rx-box neutral">
+                <strong>Menunggu data pembacaan</strong>
+                <p class="muted small">Rekomendasi akan muncul otomatis setelah data sensor tersedia.</p>
+              </div>
+
+              <div v-if="m4ExpertReco && m4ExpertReco.recommendation" class="cockpit-expert-row">
+                <div class="cockpit-expert-head">
+                  <span>Panduan Tanaman &middot; {{ selectedPlantName }}</span>
+                  <span class="tag" :class="expertPriorityMeta(m4ExpertReco.recommendation.priority).cls">
+                    {{ expertPriorityMeta(m4ExpertReco.recommendation.priority).text }}
+                  </span>
+                </div>
+                <strong class="cockpit-expert-title">{{ m4ExpertReco.recommendation.action }}</strong>
+                <p class="muted small" v-if="m4ExpertReco.recommendation.explanation && m4ExpertReco.recommendation.explanation.length">
+                  {{ localizeExpertText(m4ExpertReco.recommendation.explanation[0]) }}
                 </p>
               </div>
-              <div class="summary-actions">
-                <div class="badge-row">
-                  <span v-if="row.status.cls !== 'ok'" class="tag" :class="row.status.cls">{{ row.status.text }}</span>
-                  <span v-else class="quiet-label"><i class="status-dot ok" aria-hidden="true"></i>{{ row.status.text }}</span>
-                  <span v-if="row.quality.cls !== 'ok'" class="tag" :class="row.quality.cls">{{ row.quality.text }}</span>
-                  <span v-else class="quiet-label"><i class="status-dot ok" aria-hidden="true"></i>{{ row.quality.text }}</span>
-                  <template v-if="row.npk">
-                    <span v-if="row.npk.cls !== 'ok'" class="tag" :class="row.npk.cls">{{ row.npk.text }}</span>
-                    <span v-else class="quiet-label"><i class="status-dot ok" aria-hidden="true"></i>{{ row.npk.text }}</span>
-                  </template>
+            </div>
+
+            <div class="cockpit-panel-foot">
+              <template v-if="forecastData && forecastData.threshold_etas && forecastData.threshold_etas.length">
+                <span class="tag" :class="forecastData.threshold_etas[0].estimated_hours <= 24 ? 'bad' : 'warn'">
+                  ETA {{ riskLabel(forecastData.threshold_etas[0].kind) }}: ~{{ formatNumber(forecastData.threshold_etas[0].estimated_hours, 1) }} jam
+                </span>
+              </template>
+              <span v-else class="quiet-label"><i class="status-dot ok" aria-hidden="true"></i>Tanpa ETA ambang bahaya</span>
+              <button type="button" class="bento-jump" @click="setTab('analisis')">Lihat Prakiraan &rarr;</button>
+            </div>
+          </article>
+        </div>
+
+        <!-- Baris 2: Grafik Tren 24 Jam Lega (Kiri) + Peringatan & Anomali (Kanan) -->
+        <div class="cockpit-row">
+          <article class="card cockpit-panel">
+            <div class="cockpit-panel-head">
+              <div>
+                <h2>Tren 24 Jam &mdash; {{ param[summaryChartParam].label }}</h2>
+                <p class="muted small">Pita hijau menunjukkan zona optimal agronomi lahan gambut.</p>
+              </div>
+              <div class="bento-chart-controls">
+                <div class="segmented" role="group" aria-label="Pilih parameter grafik ringkasan">
+                  <button v-for="k in metricKeys" :key="'sm-' + k" type="button"
+                    :class="{ active: summaryChartParam === k }"
+                    @click="summaryChartParam = k">{{ param[k].short }}</button>
                 </div>
-                <button type="button" class="cond-link-btn" @click="openDevice(row.device.device_id)">
-                  Lihat riwayat <span aria-hidden="true">&rarr;</span>
+                <button type="button" class="bento-expand-btn" @click="setTab('analisis')"
+                  aria-label="Perluas grafik ke Analisis & Rekomendasi" title="Buka di Analisis & Rekomendasi">
+                  <lucide-icon name="ArrowUpRight" :size="16"></lucide-icon>
                 </button>
               </div>
             </div>
-            <div v-if="row.latest && (row.status.key === 'offline' || row.status.key === 'stale')" class="stale-notice" role="status">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5v.5"/></svg>
-              <span>Perangkat {{ row.status.text.toLowerCase() }} &mdash; nilai di bawah adalah pembacaan terakhir ({{ timeAgo(row.latest.ts) }}), bukan kondisi langsung saat ini.</span>
+            <div v-if="summarySparseNote" class="sparse-note" role="status">
+              <lucide-icon name="Info" :size="14"></lucide-icon>
+              <span>{{ summarySparseNote }}</span>
             </div>
-            <div class="kpi-grid" :class="{ 'is-stale': row.status.key === 'offline' || row.status.key === 'stale' }">
-              <div class="kpi-card" v-for="m in row.metrics" :key="m.key">
-                <div class="kpi-head">
-                  <span class="metric-label" :title="param[m.key].label">{{ param[m.key].short }}</span>
-                  <span v-if="m.level.cls !== 'ok'" class="tag" :class="m.level.cls">{{ m.level.text }}</span>
-                  <span v-else class="quiet-label"><i class="status-dot ok" aria-hidden="true"></i>{{ m.level.text }}</span>
+            <div class="cockpit-chart-wrap">
+              <div ref="summaryMiniChart" class="echarts-box" role="img" :aria-label="'Grafik tren 24 jam ' + param[summaryChartParam].label"></div>
+              <div v-if="!summaryMiniHasData" class="chart-empty">Belum ada data 24 jam untuk parameter ini.</div>
+            </div>
+          </article>
+
+          <article class="card cockpit-panel">
+            <div class="cockpit-panel-head">
+              <div>
+                <h2>Peringatan &amp; Anomali</h2>
+                <p class="muted small">Kejadian terbaru pada petak ini.</p>
+              </div>
+              <button type="button" class="bento-jump" @click="setTab('peringatan')">Tinjau semua &rarr;</button>
+            </div>
+            <div class="cockpit-events-body">
+              <div v-if="summaryRecentEvents.length" class="bento-event-list">
+                <div class="bento-event-row" v-for="(ev, idx) in summaryRecentEvents" :key="'sev-' + idx">
+                  <div class="bento-event-top">
+                    <span class="tag" :class="ev.cls">{{ ev.badge }}</span>
+                    <span class="muted small mono-num">{{ timeAgo(ev.ts) }}</span>
+                  </div>
+                  <p class="bento-event-msg">{{ ev.message }}</p>
                 </div>
-                <strong class="kpi-value">{{ formatValue(m.key, m.value) }}</strong>
-                <span class="kpi-threshold">{{ thresholdText(m.key) }}</span>
+              </div>
+              <div v-else class="cockpit-empty-ok">
+                <lucide-icon name="CheckCircle2" :size="20"></lucide-icon>
+                <div>
+                  <strong>Semua kondisi normal</strong>
+                  <p class="muted small">Tidak ada peringatan atau anomali aktif pada petak ini.</p>
+                </div>
               </div>
             </div>
-            <p class="muted small" v-if="!row.latest">Belum ada pembacaan layak pakai untuk perangkat ini.</p>
-          </div>
-
-          <aside class="card">
-            <h3>Lokasi &amp; Metadata</h3>
-            <dl class="meta-list">
-              <div class="meta-row"><dt>Wilayah</dt><dd>{{ row.device.region || '\u2014' }}</dd></div>
-              <div class="meta-row"><dt>Tanaman</dt><dd>{{ plantName(row.device) }}</dd></div>
-              <div class="meta-row"><dt>Petak lahan</dt><dd>{{ row.plot ? row.plot.name : '\u2014' }}</dd></div>
-              <div class="meta-row"><dt>Luas lahan</dt><dd>{{ row.plot ? formatArea(row.plot.area_ha) : '\u2014' }}</dd></div>
-              <div class="meta-row"><dt>ID eksternal</dt><dd><code>{{ externalId(row.device) }}</code></dd></div>
-            </dl>
-          </aside>
+          </article>
         </div>
-      </div>
+      </template>
     </section>
 
     <!-- TAB 2: DETAIL DEVICE -->
@@ -468,8 +655,9 @@
           <span class="muted small">Butuh minimal dua interval berisi data.</span>
         </div>
         <p class="muted small" v-if="detailDataCoverageNote" style="margin:0 0 10px;">&#9432; {{ detailDataCoverageNote }}</p>
+        <p class="sparse-note" v-if="detailSparseNote" role="status">{{ detailSparseNote }}</p>
         <div class="chart-wrap">
-          <canvas ref="historyChart" aria-label="Grafik riwayat nilai rata-rata parameter"></canvas>
+          <div ref="historyChart" class="echarts-box" role="img" aria-label="Grafik riwayat nilai rata-rata parameter"></div>
           <div v-if="!historyHasData" class="chart-empty">Belum ada data pada rentang ini.</div>
         </div>
       </div>
@@ -516,7 +704,7 @@
           </div>
         </div>
         <div class="chart-wrap compare-chart">
-          <canvas ref="compareChart" aria-label="Grafik perbandingan beberapa perangkat"></canvas>
+          <div ref="compareChart" class="echarts-box" role="img" aria-label="Grafik perbandingan beberapa perangkat"></div>
           <div v-if="!compareHasData" class="chart-empty">Belum ada data perbandingan pada rentang ini.</div>
         </div>
         <p class="compare-note">Setiap perangkat ditampilkan sebagai satu garis dengan parameter yang sama agar skalanya tidak tercampur.</p>
@@ -871,15 +1059,25 @@
               <div class="m4-panel-head">
                 <div>
                   <h2>Prakiraan Multi-Horizon (+3j s.d. +24j)</h2>
-                  <p class="muted small">Proyeksi berbasis EMA + regresi tren dengan pita ketidakpastian (&radic;h) dan ambang gambut.</p>
+                  <p class="muted small">Proyeksi berbasis EMA + regresi tren dengan pita zona agronomi, ketidakpastian (&radic;h), dan ambang gambut.</p>
                 </div>
-                <div class="badge-row" v-if="forecastData && forecastData.threshold_etas && forecastData.threshold_etas.length">
-                  <span class="tag" v-for="(eta, idx) in forecastData.threshold_etas" :key="idx"
-                    :class="eta.estimated_hours <= 24 ? 'bad' : 'warn'">
-                    ETA {{ riskLabel(eta.kind) }}: ~{{ formatNumber(eta.estimated_hours, 1) }} jam
-                  </span>
+                <div class="m4-head-right">
+                  <div class="segmented" role="group" aria-label="Pilih tata letak grafik analisis">
+                    <button type="button" :class="{ active: analysisViewMode === 'focus' }"
+                      :aria-pressed="analysisViewMode === 'focus' ? 'true' : 'false'"
+                      @click="setAnalysisViewMode('focus')">Fokus 1 Parameter</button>
+                    <button type="button" :class="{ active: analysisViewMode === 'grid' }"
+                      :aria-pressed="analysisViewMode === 'grid' ? 'true' : 'false'"
+                      @click="setAnalysisViewMode('grid')">Grid 2&times;2</button>
+                  </div>
+                  <div class="badge-row" v-if="forecastData && forecastData.threshold_etas && forecastData.threshold_etas.length">
+                    <span class="tag" v-for="(eta, idx) in forecastData.threshold_etas" :key="idx"
+                      :class="eta.estimated_hours <= 24 ? 'bad' : 'warn'">
+                      ETA {{ riskLabel(eta.kind) }}: ~{{ formatNumber(eta.estimated_hours, 1) }} jam
+                    </span>
+                  </div>
+                  <span v-else class="quiet-label"><i class="status-dot ok" aria-hidden="true"></i>Tanpa ETA ambang bahaya</span>
                 </div>
-                <span v-else class="quiet-label"><i class="status-dot ok" aria-hidden="true"></i>Tanpa ETA ambang bahaya</span>
               </div>
 
               <div v-if="forecastError" class="banner error" style="margin:14px;" role="alert">
@@ -888,28 +1086,40 @@
               </div>
 
               <template v-else-if="forecastData && forecastData.horizons && forecastData.horizons.length">
-                <div class="m4-chart-toolbar">
-                  <div class="segmented" role="group" aria-label="Pilih parameter grafik prakiraan">
-                    <button v-for="pk in m4ParamOrder" :key="'fcp-' + pk" type="button"
-                      :class="{ active: analysisChartParam === pk }"
-                      :aria-pressed="analysisChartParam === pk ? 'true' : 'false'"
-                      @click="setAnalysisChartParam(pk)">
-                      {{ m4Param[pk].label }}
-                    </button>
+                <template v-if="analysisViewMode === 'focus'">
+                  <div class="m4-chart-toolbar">
+                    <div class="segmented" role="group" aria-label="Pilih parameter grafik prakiraan">
+                      <button v-for="pk in m4ParamOrder" :key="'fcp-' + pk" type="button"
+                        :class="{ active: analysisChartParam === pk }"
+                        :aria-pressed="analysisChartParam === pk ? 'true' : 'false'"
+                        @click="setAnalysisChartParam(pk)">
+                        {{ m4Param[pk].label }}
+                      </button>
+                    </div>
+                    <div class="segmented" role="group" aria-label="Mode tampilan grafik prakiraan">
+                      <button type="button" :class="{ active: analysisChartMode === 'combined' }"
+                        :aria-pressed="analysisChartMode === 'combined' ? 'true' : 'false'"
+                        @click="setAnalysisChartMode('combined')">Historis + Prakiraan</button>
+                      <button type="button" :class="{ active: analysisChartMode === 'forecast' }"
+                        :aria-pressed="analysisChartMode === 'forecast' ? 'true' : 'false'"
+                        @click="setAnalysisChartMode('forecast')">Khusus +24j</button>
+                    </div>
                   </div>
-                  <div class="segmented" role="group" aria-label="Mode tampilan grafik prakiraan">
-                    <button type="button" :class="{ active: analysisChartMode === 'combined' }"
-                      :aria-pressed="analysisChartMode === 'combined' ? 'true' : 'false'"
-                      @click="setAnalysisChartMode('combined')">Historis + Prakiraan</button>
-                    <button type="button" :class="{ active: analysisChartMode === 'forecast' }"
-                      :aria-pressed="analysisChartMode === 'forecast' ? 'true' : 'false'"
-                      @click="setAnalysisChartMode('forecast')">Khusus +24j</button>
+                  <p v-if="analysisSparseNote" class="sparse-note m4-sparse-pad" role="status">{{ analysisSparseNote }}</p>
+                  <div class="m4-fan-wrap">
+                    <div ref="forecastChart" class="m4-echarts-box" role="img"
+                      :aria-label="'Grafik historis dan prakiraan ' + m4Param[analysisChartParam].label"></div>
                   </div>
-                </div>
+                </template>
 
-                <div class="m4-fan-wrap">
-                  <div ref="forecastChart" class="m4-echarts-box" role="img"
-                    :aria-label="'Grafik historis dan prakiraan ' + m4Param[analysisChartParam].label"></div>
+                <div v-else class="m4-multi-grid" aria-label="Tampilan semua parameter sejajar dengan crosshair tersinkronisasi">
+                  <div class="m4-multi-cell" v-for="pk in ['moisture', 'ph', 'temperature', 'ec', 'npk']" :key="'mg-' + pk" :class="{ 'm4-multi-wide': pk === 'npk' }">
+                    <div class="m4-multi-head">
+                      <strong>{{ m4Param[pk].label }}</strong>
+                      <span class="muted small mono-num">{{ m4Param[pk].unit || 'pH' }}</span>
+                    </div>
+                    <div :ref="'multiChart_' + pk" class="m4-multi-canvas" role="img" :aria-label="'Grafik sinkron ' + m4Param[pk].label"></div>
+                  </div>
                 </div>
 
                 <div class="table-wrap">
@@ -1098,7 +1308,7 @@
                   </div>
                   <div class="m4-profile-item">
                     <span>Komoditas Petak</span>
-                    <strong>{{ plantName(selectedDevice) }}</strong>
+                    <strong>{{ selectedPlantName }}</strong>
                   </div>
                 </div>
               </div>
@@ -1130,20 +1340,30 @@
               <i class="status-dot ok" aria-hidden="true"></i>
               <span>Tidak ada anomali terdeteksi pada filter dan rentang waktu ini. Kondisi aliran sensor stabil.</span>
             </div>
-            <div v-else class="table-wrap">
-              <table class="resp-table">
-                <thead>
-                  <tr><th>Waktu</th><th>Parameter</th><th>Tingkat</th><th>Keterangan</th></tr>
-                </thead>
-                <tbody>
-                  <tr v-for="(an, idx) in filteredAnomalies" :key="an.ts + '|' + an.parameter + '|' + idx">
-                    <td class="nowrap" data-label="Waktu">{{ formatDateTime(an.ts) }}</td>
-                    <td data-label="Parameter"><b>{{ paramLabel(an.parameter) }}</b></td>
-                    <td data-label="Tingkat"><span class="tag" :class="riskLevelMeta(an.severity).cls">{{ riskLevelMeta(an.severity).text }}</span></td>
-                    <td data-label="Keterangan">{{ an.description }}</td>
-                  </tr>
-                </tbody>
-              </table>
+            <div v-else>
+              <div class="table-wrap">
+                <table class="resp-table">
+                  <thead>
+                    <tr><th>Waktu</th><th>Parameter</th><th>Tingkat</th><th>Keterangan</th></tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="(an, idx) in displayedAnomalies" :key="an.ts + '|' + an.parameter + '|' + idx">
+                      <td class="nowrap mono-num" data-label="Waktu">{{ formatDateTime(an.ts) }}</td>
+                      <td data-label="Parameter"><b>{{ paramLabel(an.parameter) }}</b></td>
+                      <td data-label="Tingkat"><span class="tag" :class="riskLevelMeta(an.severity).cls">{{ riskLevelMeta(an.severity).text }}</span></td>
+                      <td data-label="Keterangan">{{ an.description }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <div v-if="filteredAnomalies.length > 5" class="m4-anomaly-foot">
+                <span class="muted small">
+                  Menampilkan <strong class="mono-num">{{ displayedAnomalies.length }}</strong> dari <strong class="mono-num">{{ filteredAnomalies.length }}</strong> anomali terbaru
+                </span>
+                <button type="button" class="m4-anomaly-toggle" @click="showAllAnomalies = !showAllAnomalies">
+                  {{ showAllAnomalies ? 'Ringkas 5 terbaru' : 'Lihat semua (' + filteredAnomalies.length + ')' }}
+                </button>
+              </div>
             </div>
           </div>
 
@@ -1984,7 +2204,6 @@
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/vue/3.4.21/vue.global.prod.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/lucide@0.469.0/dist/umd/lucide.min.js"></script>
 <script type="module" src="/script.js"></script>
