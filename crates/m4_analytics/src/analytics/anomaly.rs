@@ -356,7 +356,7 @@ fn make_score(kind: RiskKind, raw: f32, confidence: Confidence) -> RiskScore {
 /// Ujung skala ditetapkan tim. Pembanding batas kering: Kartiwa dkk. (2026), Fire 9(1):24
 /// (37.4% dan 32.2%).
 ///
-/// `.chain(ph_risk).chain(ec_risk)`: `Option` bisa diiterasi (0 atau 1 elemen), sehingga risiko
+/// `.chain([ph_risk, ec_risk].into_iter().flatten())`: `Option` bisa diiterasi (0 atau 1 elemen), sehingga risiko
 /// pH dan EC ikut hanya bila datanya ada, tanpa `Vec::push`.
 pub fn evaluate_risks_with(
     inputs: &RiskInputs,
@@ -378,8 +378,7 @@ pub fn evaluate_risks_with(
         make_score(RiskKind::Dryness, dry, confidence),
     ]
     .into_iter()
-    .chain(ph_risk)
-    .chain(ec_risk)
+    .chain([ph_risk, ec_risk].into_iter().flatten())
     .collect()
 }
 
