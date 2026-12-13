@@ -790,13 +790,13 @@ if (!window.Vue) {
           return [
             {
               key: "analysis",
-              title: "Analisis & Risiko (Pipeline M4)",
+              title: "Analisis & Evaluasi Risiko",
               prov: this.analysisData ? this.analysisData.provenance : null,
               extraConf: null,
             },
             {
               key: "prescription",
-              title: "Rekomendasi Tindakan (DSS M4)",
+              title: "Rekomendasi Tindakan",
               prov: this.prescriptionData ? this.prescriptionData.provenance : null,
               extraConf: this.prescriptionData ? this.prescriptionData.confidence : null,
             },

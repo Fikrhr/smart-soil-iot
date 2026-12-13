@@ -483,7 +483,7 @@ export function renderForecastFanChart(el, existingInstance, opts) {
       tooltip: { show: false },
     },
     {
-      name: "Prakiraan M4",
+      name: "Prakiraan",
       type: "line",
       data: fcLine,
       symbol: "circle",
@@ -523,8 +523,8 @@ export function renderForecastFanChart(el, existingInstance, opts) {
       itemHeight: 8,
       textStyle: { color: muted, fontSize: 11, fontFamily: "Inter, system-ui, sans-serif" },
       data: mode === "combined" && buckets.length
-        ? ["Historis (Rata-rata)", "Prakiraan M4", "Pita Ketidakpastian \u00b1"]
-        : ["Prakiraan M4", "Pita Ketidakpastian \u00b1"],
+        ? ["Historis (Rata-rata)", "Prakiraan", "Pita Ketidakpastian \u00b1"]
+        : ["Prakiraan", "Pita Ketidakpastian \u00b1"],
     },
     toolbox: {
       top: -2,
