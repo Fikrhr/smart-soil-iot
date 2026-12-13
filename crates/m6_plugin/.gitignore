@@ -1,0 +1,4 @@
+plugins/.m6-settings.toml
+plugins/**/*.so
+plugins/**/*.dll
+plugins/**/*.dylib

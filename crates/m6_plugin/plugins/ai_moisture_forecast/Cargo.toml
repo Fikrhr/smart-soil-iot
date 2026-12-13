@@ -1,0 +1,16 @@
+[package]
+name = "ai_moisture_forecast"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+m6_plugin = { path = "../..", default-features = false }
+soil_contracts = { path = "../../../soil_contracts" }
+async-trait = "0.1"
+chrono = "0.4"
+
+[workspace]

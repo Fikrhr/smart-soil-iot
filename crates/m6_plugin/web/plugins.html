@@ -1,0 +1,387 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plugin Manager</title>
+<style>
+:root{
+  --bg:#eef0ea; --card:#fdfdf9; --text:#1f2a22; --muted:#5f6b60; --line:#dde1d6;
+  --p1:#2f5d3a; --inset:#f3f4ee; --ok:#5f8f4a; --warn:#d49a1f; --bad:#c0392b;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+header{background:#22362a;color:#fff;padding:18px 24px;display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+header h1{margin:0;font-size:20px}
+header small{opacity:.8;word-break:break-all}
+header .spacer{flex:1}
+main{max-width:1240px;margin:0 auto;padding:22px 16px 56px;display:flex;flex-direction:column;gap:22px}
+h2{margin:0 0 14px;font-size:17px}
+.card{background:var(--card);border-radius:14px;padding:20px 22px;box-shadow:0 2px 12px rgba(30,45,30,.08)}
+button,select,input{font:inherit;color:var(--text);background:#fdfdf9;border:1px solid #cfd4c6;border-radius:10px;padding:7px 12px;min-height:38px}
+button{cursor:pointer;font-weight:600}
+button:hover{background:var(--inset)}
+button.primary{background:var(--p1);border-color:var(--p1);color:#fff}
+button:disabled{opacity:.45;cursor:not-allowed}
+:focus-visible{outline:3px solid var(--p1);outline-offset:2px}
+.plugins{display:grid;gap:16px;grid-template-columns:repeat(auto-fill,minmax(340px,1fr))}
+.plugin{background:var(--card);border-radius:14px;padding:18px;box-shadow:0 2px 12px rgba(30,45,30,.08);display:flex;flex-direction:column;gap:10px;border-top:4px solid var(--c,var(--line))}
+.plugin .head{display:flex;gap:10px;align-items:flex-start}
+.plugin .head b{font-size:16px}
+.plugin .head .tag{margin-left:auto}
+.plugin code{font-size:12px;color:var(--muted)}
+.plugin p{margin:0;color:var(--muted);font-size:14px}
+.meta{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;font-size:13px}
+.meta span:nth-child(odd){color:var(--muted)}
+.actions{display:flex;flex-wrap:wrap;gap:8px}
+.tag{display:inline-block;padding:2px 10px;border-radius:99px;font-size:12px;font-weight:700;white-space:nowrap}
+.s-enabled{--c:var(--ok)}.s-enabled .tag{background:#e2ecd8;color:#2f5d24}
+.s-disabled{--c:#9aa396}.s-disabled .tag{background:#eceee8;color:#4b544c}
+.s-failed{--c:var(--bad)}.s-failed .tag{background:#fee2e2;color:#991b1b}
+.s-validated,.s-unloaded{--c:var(--warn)}.s-validated .tag,.s-unloaded .tag{background:#fef3c7;color:#92400e}
+.error{background:#fee2e2;color:#991b1b;border-radius:10px;padding:8px 10px;font-size:13px;white-space:pre-wrap;word-break:break-word}
+.kind{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.form{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));align-items:end}
+.form label{display:flex;flex-direction:column;gap:4px;color:var(--muted);font-size:14px}
+.results{display:grid;gap:12px;margin-top:16px}
+.result{border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:var(--inset)}
+.result ul{margin:6px 0 0;padding-left:20px}
+.empty{color:var(--muted)}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#22362a;color:#fff;padding:10px 16px;border-radius:10px;display:none;max-width:calc(100% - 32px)}
+table{width:100%;border-collapse:collapse;font-size:14px}
+td,th{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+.panel-head{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:6px}
+.panel-head h2{margin:0}
+.panel-note{margin:0 0 14px;color:var(--muted);font-size:14px}
+.badge{display:inline-block;padding:2px 10px;border-radius:99px;font-size:12px;font-weight:700;letter-spacing:.02em}
+.badge.sample{background:#fef3c7;color:#92400e}
+.badge.stored{background:#dbeafe;color:#1e3a8a}
+.panel.sample{border-left:5px solid var(--warn)}
+.panel.stored{border-left:5px solid #3b6fb6}
+.source{border-radius:10px;padding:8px 12px;font-size:14px}
+.source.sample{background:#fef3c7;color:#6b3f08}
+.source.stored{background:#dbeafe;color:#1e3a8a}
+.notice{background:var(--inset);border:1px dashed #cfd4c6;border-radius:10px;padding:10px 12px;color:var(--muted);font-size:14px}
+@media (max-width:560px){.plugins{grid-template-columns:1fr}header{padding:16px}}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Plugin Manager</h1>
+    <small id="root">Loading...</small>
+  </div>
+  <div class="spacer"></div>
+  <button class="primary" id="scan">Rescan and load</button>
+</header>
+<main>
+  <section>
+    <h2>Plugins</h2>
+    <div class="plugins" id="plugins"><p class="empty">Loading plugins...</p></div>
+  </section>
+
+  <section class="card panel sample" aria-labelledby="sample-title">
+    <div class="panel-head">
+      <h2 id="sample-title">Test with sample readings</h2>
+      <span class="badge sample">Generated data</span>
+    </div>
+    <p class="panel-note">Readings are generated in the browser from the values below, with small random noise. Nothing is read from or written to the database.</p>
+    <div class="form">
+      <label>Moisture (% VWC) <input type="number" id="moisture" value="88" min="0" max="100" step="1"></label>
+      <label>Temperature (&deg;C) <input type="number" id="temperature" value="27" step="0.5"></label>
+      <label>pH <input type="number" id="ph" value="4.2" min="0" max="14" step="0.1"></label>
+      <label>EC (mS/cm) <input type="number" id="ec" value="0.6" min="0" step="0.1"></label>
+      <label>NPK (%) <input type="number" id="npk" value="50" min="0" max="100" step="1"></label>
+      <label>Samples <input type="number" id="samples" value="30" min="1" max="500" step="1"></label>
+      <label>Plant <input type="text" id="plant" value="nanas"></label>
+      <label>Growth stage
+        <select id="stage"><option value="seedling">Seedling</option><option value="vegetative" selected>Vegetative</option><option value="flowering">Flowering</option><option value="fruiting">Fruiting</option><option value="harvest">Harvest</option></select>
+      </label>
+      <button class="primary" id="run">Run on sample readings</button>
+    </div>
+    <div class="results" id="results"></div>
+  </section>
+
+  <section class="card panel stored" aria-labelledby="stored-title">
+    <div class="panel-head">
+      <h2 id="stored-title">Run on stored readings</h2>
+      <span class="badge stored">Database</span>
+    </div>
+    <p class="panel-note">Readings recorded by the sensors are loaded from the platform's storage for the chosen plot and time range.</p>
+    <div class="notice" id="stored-off" hidden>No reading source is attached to this plugin manager, so stored readings are unavailable.</div>
+    <div class="form" id="stored-form">
+      <label>Plot
+        <select id="plot-select" hidden></select>
+        <input type="text" id="plot-input" placeholder="Plot ID (UUID)" hidden>
+      </label>
+      <label>Time range
+        <select id="hours">
+          <option value="1">Last hour</option>
+          <option value="6">Last 6 hours</option>
+          <option value="24" selected>Last 24 hours</option>
+          <option value="168">Last 7 days</option>
+          <option value="720">Last 30 days</option>
+        </select>
+      </label>
+      <label>Plant <input type="text" id="stored-plant" value="nanas"></label>
+      <label>Growth stage
+        <select id="stored-stage"><option value="seedling">Seedling</option><option value="vegetative" selected>Vegetative</option><option value="flowering">Flowering</option><option value="fruiting">Fruiting</option><option value="harvest">Harvest</option></select>
+      </label>
+      <button class="primary" id="run-stored">Run on stored readings</button>
+    </div>
+    <div class="results" id="stored-results"></div>
+  </section>
+
+  <section class="card" id="rejected-card" hidden>
+    <h2>Rejected manifests</h2>
+    <table><thead><tr><th>Path</th><th>Reason</th></tr></thead><tbody id="rejected"></tbody></table>
+  </section>
+</main>
+<div id="toast" role="status"></div>
+<script>
+const api = "/api/v1/plugins";
+const $ = (id) => document.getElementById(id);
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+
+function toast(text) {
+  const t = $("toast");
+  t.textContent = text;
+  t.style.display = "block";
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => { t.style.display = "none"; }, 3500);
+}
+
+async function request(method, path, body) {
+  const res = await fetch(path, {
+    method,
+    headers: body ? {"Content-Type": "application/json"} : {},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+}
+
+function originText(origin) {
+  if (!origin) return "not loaded";
+  return origin.type === "static" ? "static (compiled in)" : "dynamic";
+}
+
+function card(p) {
+  const loaded = p.active_version !== null;
+  const dynamic = !p.origin || p.origin.type === "dynamic";
+  const enabled = p.state === "enabled";
+  const versions = p.available_versions.map((v) =>
+    `<option value="${esc(v)}" ${v === p.active_version ? "selected" : ""}>${esc(v)}</option>`).join("");
+  const button = (action, label, on) =>
+    `<button data-id="${esc(p.id)}" data-action="${action}" ${on ? "" : "disabled"}>${label}</button>`;
+  return `<article class="plugin s-${esc(p.state)}">
+    <div class="head">
+      <div><b>${esc(p.name || p.id)}</b><br><code>${esc(p.id)}</code></div>
+      <span class="tag">${esc(p.state)}</span>
+    </div>
+    <span class="kind">${esc(p.kind.replace("_", " "))}</span>
+    ${p.description ? `<p>${esc(p.description)}</p>` : ""}
+    <div class="meta">
+      <span>Active version</span><span>${esc(p.active_version || "none")}</span>
+      <span>Available</span><span>${esc(p.available_versions.join(", ") || "none")}</span>
+      <span>Pinned</span><span>${esc(p.pinned_version || "latest")}</span>
+      <span>Origin</span><span>${esc(originText(p.origin))}</span>
+      <span>Calls</span><span>${p.health.calls} (${p.health.failures} failed)</span>
+    </div>
+    ${p.error ? `<div class="error">${esc(p.error)}</div>` : ""}
+    ${p.health.last_error ? `<div class="error">Last call error: ${esc(p.health.last_error)}</div>` : ""}
+    <div class="actions">
+      ${enabled ? button("disable", "Disable", loaded) : button("enable", "Enable", loaded)}
+      ${loaded ? button("unload", "Unload", dynamic) : button("load", "Load", p.available_versions.length > 0)}
+      ${button("reload", "Reload", dynamic && p.available_versions.length > 0)}
+      ${button("rollback", "Roll back", loaded && dynamic && p.available_versions.length > 1)}
+    </div>
+    ${p.available_versions.length > 1 ? `<div class="actions">
+      <select data-versions="${esc(p.id)}" aria-label="Version of ${esc(p.id)}">${versions}</select>
+      <button data-id="${esc(p.id)}" data-action="activate">Activate version</button>
+    </div>` : ""}
+  </article>`;
+}
+
+async function refresh() {
+  try {
+    const data = await request("GET", api);
+    const origin = {argument: "command line", environment: "M6_PLUGIN_DIR", default: "default"}[data.root_source];
+    $("root").textContent = "Plugin folder: " + data.root + (origin ? " (" + origin + ")" : "") +
+      (data.root_fallback ? " \u2014 fallback: " + data.root_fallback : "");
+    setStoredAvailable(data.stored_readings);
+    $("plugins").innerHTML = data.plugins.length
+      ? data.plugins.map(card).join("")
+      : `<p class="empty">No plugins found. Add a folder with a plugin.toml and press Rescan.</p>`;
+    $("rejected-card").hidden = data.rejected.length === 0;
+    $("rejected").innerHTML = data.rejected.map((r) =>
+      `<tr><td><code>${esc(r.path)}</code></td><td>${esc(r.reason)}</td></tr>`).join("");
+  } catch (e) {
+    $("plugins").innerHTML = `<div class="error">${esc(e.message)}</div>`;
+  }
+}
+
+async function busy(button, work) {
+  const label = button.textContent;
+  button.disabled = true;
+  button.textContent = "Working...";
+  try {
+    await work();
+  } catch (e) {
+    toast(e.message);
+  } finally {
+    button.disabled = false;
+    button.textContent = label;
+    refresh();
+  }
+}
+
+$("plugins").addEventListener("click", (event) => {
+  const b = event.target.closest("button[data-action]");
+  if (!b) return;
+  const id = b.dataset.id;
+  const action = b.dataset.action;
+  busy(b, async () => {
+    if (action === "activate") {
+      const version = document.querySelector(`select[data-versions="${CSS.escape(id)}"]`).value;
+      await request("POST", `${api}/${encodeURIComponent(id)}/versions/${encodeURIComponent(version)}`);
+      toast(`${id} is now at version ${version}`);
+    } else {
+      const res = await request("POST", `${api}/${encodeURIComponent(id)}/${action}`);
+      toast(`${id}: ${action} done${res.version ? " (" + res.version + ")" : ""}`);
+    }
+  });
+});
+
+$("scan").addEventListener("click", (event) => busy(event.currentTarget, async () => {
+  const r = await request("POST", `${api}/scan`);
+  const failed = Object.keys(r.failed);
+  toast(`Loaded ${r.loaded.length}` + (failed.length ? `, failed: ${failed.join(", ")}` : "") +
+    (r.rejected ? `, rejected ${r.rejected}` : ""));
+}));
+
+function uuid() {
+  if (crypto.randomUUID) return crypto.randomUUID();
+  return "10000000-1000-4000-8000-100000000000".replace(/[018]/g, (c) =>
+    (c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (c / 4)))).toString(16));
+}
+
+function buildWindow() {
+  const n = Math.max(1, Math.min(500, Number($("samples").value) || 1));
+  const plot = uuid();
+  const device = uuid();
+  const now = Date.now();
+  const jitter = (v, s) => v + (Math.random() - 0.5) * s;
+  const npkCategory = (pct) => pct < 33.3 ? "too_little" : pct <= 66.6 ? "ideal" : "too_much";
+  const readings = Array.from({length: n}, (_, i) => {
+    const npk = Math.min(100, Math.max(0, jitter(Number($("npk").value), 2)));
+    return {
+      device_id: device,
+      plot_id: plot,
+      ts: new Date(now - (n - i) * 60000).toISOString(),
+      moisture_pct: Math.min(100, Math.max(0, jitter(Number($("moisture").value), 2))),
+      temperature_c: jitter(Number($("temperature").value), 0.6),
+      npk_pct: npk,
+      npk_category: npkCategory(npk),
+      ph: jitter(Number($("ph").value), 0.1),
+      ec_ms_cm: Math.max(0, jitter(Number($("ec").value), 0.05)),
+      quality: "good",
+    };
+  });
+  return {plot_id: plot, from: readings[0].ts, to: new Date(now).toISOString(), readings};
+}
+
+function renderAnalysis(a) {
+  if (a.error) return `<div class="result"><b>${esc(a.plugin)}</b><div class="error">${esc(a.error)}</div></div>`;
+  const r = a.result;
+  const risks = r.risks.map((k) =>
+    `<li>${esc(k.kind)}: ${esc(k.level)} (score ${k.score.toFixed(2)}, confidence ${k.confidence.toFixed(2)})</li>`).join("");
+  return `<div class="result"><b>Analysis by ${esc(a.plugin)}</b>
+    <div>${r.sample_count} samples, method ${esc(r.provenance.method)}</div>
+    <ul>${risks || "<li>No risks reported</li>"}</ul></div>`;
+}
+
+function renderRecommendation(r) {
+  if (r.error) return `<div class="result"><b>${esc(r.plugin)}</b> on ${esc(r.input)}<div class="error">${esc(r.error)}</div></div>`;
+  const x = r.result;
+  return `<div class="result"><b>Recommendation by ${esc(r.plugin)}</b> <small>(input: ${esc(r.input)})</small>
+    <div><b>${esc(x.action)}</b>, priority ${esc(x.priority)}, confidence ${x.confidence.toFixed(2)}</div>
+    <ul>${x.explanation.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>
+    <small>Rules: ${esc(x.fired_rules.map((f) => f.rule_id + "@" + f.rule_version).join(", ") || "none")}</small></div>`;
+}
+
+function renderSource(source) {
+  if (source.kind === "stored") {
+    const range = new Date(source.from).toLocaleString() + " \u2013 " + new Date(source.to).toLocaleString();
+    return `<div class="source stored"><b>Source: database</b> &middot; plot <code>${esc(source.plot_id)}</code> &middot; ${source.readings} readings &middot; ${esc(range)}</div>`;
+  }
+  return `<div class="source sample"><b>Source: generated sample readings</b> &middot; ${source.readings} readings, not from the database</div>`;
+}
+
+function renderRun(r) {
+  const parts = r.analyses.map(renderAnalysis).concat(r.recommendations.map(renderRecommendation));
+  return renderSource(r.source) + (parts.length ? parts.join("") : `<p class="empty">No enabled plugins.</p>`);
+}
+
+$("run").addEventListener("click", (event) => busy(event.currentTarget, async () => {
+  const body = {window: buildWindow(), plant: $("plant").value || "nanas", stage: $("stage").value};
+  $("results").innerHTML = renderRun(await request("POST", `${api}/run`, body));
+}));
+
+let storedAvailable = null;
+function setStoredAvailable(on) {
+  if (storedAvailable === on) return;
+  storedAvailable = on;
+  $("stored-off").hidden = on;
+  $("stored-form").hidden = !on;
+  if (on) loadPlots();
+}
+
+async function loadPlots() {
+  const select = $("plot-select");
+  try {
+    const plots = await request("GET", "/api/v1/plots");
+    if (!Array.isArray(plots) || plots.length === 0) throw new Error("no plots");
+    select.innerHTML = plots.map((p) =>
+      `<option value="${esc(p.plot_id)}" data-plant="${esc(p.plant || "")}">${esc(p.name || p.plot_id)}</option>`).join("");
+    select.hidden = false;
+    $("plot-input").hidden = true;
+    syncPlant();
+  } catch (e) {
+    select.hidden = true;
+    $("plot-input").hidden = false;
+  }
+}
+
+function selectedPlot() {
+  return $("plot-select").hidden ? $("plot-input").value.trim() : $("plot-select").value;
+}
+
+function syncPlant() {
+  const option = $("plot-select").selectedOptions[0];
+  if (option && option.dataset.plant) $("stored-plant").value = option.dataset.plant;
+}
+$("plot-select").addEventListener("change", syncPlant);
+
+$("run-stored").addEventListener("click", (event) => busy(event.currentTarget, async () => {
+  const plot = selectedPlot();
+  if (!plot) throw new Error("Choose a plot first.");
+  const body = {
+    plot_id: plot,
+    hours: Number($("hours").value),
+    plant: $("stored-plant").value || "nanas",
+    stage: $("stored-stage").value,
+  };
+  try {
+    $("stored-results").innerHTML = renderRun(await request("POST", `${api}/run/stored`, body));
+  } catch (e) {
+    $("stored-results").innerHTML = `<div class="error">${esc(e.message)}</div>`;
+    throw e;
+  }
+}));
+
+refresh();
+</script>
+</body>
+</html>

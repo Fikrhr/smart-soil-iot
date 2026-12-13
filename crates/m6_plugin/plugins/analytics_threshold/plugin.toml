@@ -1,0 +1,8 @@
+id = "m4.threshold_risk"
+name = "Threshold risk analyzer"
+version = "0.1.0"
+kind = "analytics"
+description = "M4 soil analytics loaded as a dynamic plugin"
+requires_contracts_major = 0
+library = "analytics_threshold"
+source = "."
