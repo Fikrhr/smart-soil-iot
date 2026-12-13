@@ -772,7 +772,7 @@ if (!window.Vue) {
           });
         },
         m4SensorFreshness: function () {
-          const h = this.selectedHealth;
+          const h = this.selectedDeviceId ? this.healthByDevice[this.selectedDeviceId] : null;
           if (!h) {
             return { cls: "none", dotCls: "", label: "Status belum tersedia" };
           }

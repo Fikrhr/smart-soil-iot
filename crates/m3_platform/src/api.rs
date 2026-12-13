@@ -16,7 +16,7 @@ use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use soil_contracts::{
     Alert, AlertLevel, AlertSink, AnalysisResult, Analyzer, ContractError, DeviceId, Parameter,
-    PlotId, ReadingSource, RiskKind, RiskLevel, SoilReading,
+    PlotId, Provenance, ReadingSource, RiskKind, RiskLevel, RiskScore, SoilReading,
 };
 use std::sync::Arc;
 
@@ -357,14 +357,16 @@ async fn health(
 ) -> ApiResult<HealthResponse> {
     let now = Utc::now();
     let expected = q.expected_interval_secs.unwrap_or(DEFAULT_EXPECTED_SECS);
-    let mut readings = s
+    let recent = s
         .platform
         .window(&id, now - Duration::hours(DEFAULT_RANGE_HOURS), now)
         .await?
         .readings;
-    if readings.is_empty() {
-        readings.extend(s.platform.latest(&id).await?);
-    }
+    let readings = if recent.is_empty() {
+        s.platform.latest(&id).await?.into_iter().collect()
+    } else {
+        recent
+    };
     let device_id = readings.last().map(|r| r.device_id);
     Ok(Json(HealthResponse {
         plot_id: id,
@@ -388,13 +390,19 @@ async fn health_device(
         .expected_interval_secs
         .unwrap_or(DEFAULT_EXPECTED_SECS)
         .max(1);
-    let mut readings = s
+    let recent = s
         .platform
         .window_for_device(&id, now - Duration::hours(DEFAULT_RANGE_HOURS), now)
         .await?;
-    if readings.is_empty() {
-        readings.extend(s.platform.latest_for_device(&id).await?);
-    }
+    let readings = if recent.is_empty() {
+        s.platform
+            .latest_for_device(&id)
+            .await?
+            .into_iter()
+            .collect()
+    } else {
+        recent
+    };
     Ok(Json(DeviceHealthResponse {
         device_id: id,
         plot_id: device.plot_id,
@@ -676,6 +684,33 @@ fn risk_alert_label(kind: RiskKind) -> &'static str {
     }
 }
 
+fn risk_to_alert(
+    plot_id: PlotId,
+    now: DateTime<Utc>,
+    risk: &RiskScore,
+    provenance: &Provenance,
+    existing: &[Alert],
+    cooldown: Duration,
+) -> Option<Alert> {
+    let (level, status_txt) = match risk.level {
+        RiskLevel::Critical => (AlertLevel::Critical, "kritis"),
+        RiskLevel::High => (AlertLevel::Warning, "tinggi"),
+        RiskLevel::Low | RiskLevel::Medium => return None,
+    };
+    let pct = (risk.score.clamp(0.0, 1.0) * 100.0).round() as u32;
+    let message = format!("{} {} ({}%)", risk_alert_label(risk.kind), status_txt, pct);
+    let is_recent_dup = existing.iter().any(|prev| {
+        prev.level == level && prev.message == message && (now - prev.ts).abs() < cooldown
+    });
+    (!is_recent_dup).then(|| Alert {
+        plot_id,
+        ts: now,
+        level,
+        message,
+        provenance: provenance.clone(),
+    })
+}
+
 async fn maybe_raise_alerts(state: &AppState, plot_id: PlotId, now: DateTime<Utc>) {
     let Some(analyzer) = state.analyzer.as_ref() else {
         return;
@@ -701,28 +736,14 @@ async fn maybe_raise_alerts(state: &AppState, plot_id: PlotId, now: DateTime<Utc
         .risks
         .iter()
         .filter_map(|risk| {
-            let level = match risk.level {
-                RiskLevel::Critical => AlertLevel::Critical,
-                RiskLevel::High => AlertLevel::Warning,
-                RiskLevel::Low | RiskLevel::Medium => return None,
-            };
-            let pct = (risk.score.clamp(0.0, 1.0) * 100.0).round() as u32;
-            let status_txt = if level == AlertLevel::Critical {
-                "kritis"
-            } else {
-                "tinggi"
-            };
-            let message = format!("{} {} ({}%)", risk_alert_label(risk.kind), status_txt, pct);
-            let is_recent_dup = existing.iter().any(|prev| {
-                prev.level == level && prev.message == message && (now - prev.ts).abs() < cooldown
-            });
-            (!is_recent_dup).then(|| Alert {
+            risk_to_alert(
                 plot_id,
-                ts: now,
-                level,
-                message,
-                provenance: analysis.provenance.clone(),
-            })
+                now,
+                risk,
+                &analysis.provenance,
+                &existing,
+                cooldown,
+            )
         })
         .collect();
 
@@ -775,13 +796,29 @@ async fn post_batch(
         duplicates: 0,
         rejected: 0,
     };
+    let mut latest_by_plot = std::collections::HashMap::<PlotId, DateTime<Utc>>::new();
     for reading in readings {
+        let (plot_id, ts) = (reading.plot_id, reading.ts);
         match s.platform.ingest_checked(reading).await {
-            Ok(true) => result.inserted += 1,
+            Ok(true) => {
+                result.inserted += 1;
+                latest_by_plot
+                    .entry(plot_id)
+                    .and_modify(|prev| {
+                        if ts > *prev {
+                            *prev = ts;
+                        }
+                    })
+                    .or_insert(ts);
+            }
             Ok(false) => result.duplicates += 1,
             Err(ContractError::Validation(_)) => result.rejected += 1,
             Err(error) => return Err(error.into()),
         }
+    }
+
+    for (plot_id, ts) in latest_by_plot {
+        maybe_raise_alerts(&s, plot_id, ts).await;
     }
 
     Ok((StatusCode::ACCEPTED, Json(result)))
