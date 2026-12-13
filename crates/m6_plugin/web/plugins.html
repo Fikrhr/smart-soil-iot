@@ -50,6 +50,18 @@ button:disabled{opacity:.45;cursor:not-allowed}
 #toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#22362a;color:#fff;padding:10px 16px;border-radius:10px;display:none;max-width:calc(100% - 32px)}
 table{width:100%;border-collapse:collapse;font-size:14px}
 td,th{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+.panel-head{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:6px}
+.panel-head h2{margin:0}
+.panel-note{margin:0 0 14px;color:var(--muted);font-size:14px}
+.badge{display:inline-block;padding:2px 10px;border-radius:99px;font-size:12px;font-weight:700;letter-spacing:.02em}
+.badge.sample{background:#fef3c7;color:#92400e}
+.badge.stored{background:#dbeafe;color:#1e3a8a}
+.panel.sample{border-left:5px solid var(--warn)}
+.panel.stored{border-left:5px solid #3b6fb6}
+.source{border-radius:10px;padding:8px 12px;font-size:14px}
+.source.sample{background:#fef3c7;color:#6b3f08}
+.source.stored{background:#dbeafe;color:#1e3a8a}
+.notice{background:var(--inset);border:1px dashed #cfd4c6;border-radius:10px;padding:10px 12px;color:var(--muted);font-size:14px}
 @media (max-width:560px){.plugins{grid-template-columns:1fr}header{padding:16px}}
 </style>
 </head>
@@ -68,8 +80,12 @@ td,th{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertic
     <div class="plugins" id="plugins"><p class="empty">Loading plugins...</p></div>
   </section>
 
-  <section class="card">
-    <h2>Try the enabled plugins</h2>
+  <section class="card panel sample" aria-labelledby="sample-title">
+    <div class="panel-head">
+      <h2 id="sample-title">Test with sample readings</h2>
+      <span class="badge sample">Generated data</span>
+    </div>
+    <p class="panel-note">Readings are generated in the browser from the values below, with small random noise. Nothing is read from or written to the database.</p>
     <div class="form">
       <label>Moisture (% VWC) <input type="number" id="moisture" value="88" min="0" max="100" step="1"></label>
       <label>Temperature (&deg;C) <input type="number" id="temperature" value="27" step="0.5"></label>
@@ -79,17 +95,41 @@ td,th{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertic
       <label>Samples <input type="number" id="samples" value="30" min="1" max="500" step="1"></label>
       <label>Plant <input type="text" id="plant" value="nanas"></label>
       <label>Growth stage
-        <select id="stage">
-          <option value="seedling">Seedling</option>
-          <option value="vegetative" selected>Vegetative</option>
-          <option value="flowering">Flowering</option>
-          <option value="fruiting">Fruiting</option>
-          <option value="harvest">Harvest</option>
-        </select>
+        <select id="stage"><option value="seedling">Seedling</option><option value="vegetative" selected>Vegetative</option><option value="flowering">Flowering</option><option value="fruiting">Fruiting</option><option value="harvest">Harvest</option></select>
       </label>
-      <button class="primary" id="run">Run plugins</button>
+      <button class="primary" id="run">Run on sample readings</button>
     </div>
     <div class="results" id="results"></div>
+  </section>
+
+  <section class="card panel stored" aria-labelledby="stored-title">
+    <div class="panel-head">
+      <h2 id="stored-title">Run on stored readings</h2>
+      <span class="badge stored">Database</span>
+    </div>
+    <p class="panel-note">Readings recorded by the sensors are loaded from the platform's storage for the chosen plot and time range.</p>
+    <div class="notice" id="stored-off" hidden>No reading source is attached to this plugin manager, so stored readings are unavailable.</div>
+    <div class="form" id="stored-form">
+      <label>Plot
+        <select id="plot-select" hidden></select>
+        <input type="text" id="plot-input" placeholder="Plot ID (UUID)" hidden>
+      </label>
+      <label>Time range
+        <select id="hours">
+          <option value="1">Last hour</option>
+          <option value="6">Last 6 hours</option>
+          <option value="24" selected>Last 24 hours</option>
+          <option value="168">Last 7 days</option>
+          <option value="720">Last 30 days</option>
+        </select>
+      </label>
+      <label>Plant <input type="text" id="stored-plant" value="nanas"></label>
+      <label>Growth stage
+        <select id="stored-stage"><option value="seedling">Seedling</option><option value="vegetative" selected>Vegetative</option><option value="flowering">Flowering</option><option value="fruiting">Fruiting</option><option value="harvest">Harvest</option></select>
+      </label>
+      <button class="primary" id="run-stored">Run on stored readings</button>
+    </div>
+    <div class="results" id="stored-results"></div>
   </section>
 
   <section class="card" id="rejected-card" hidden>
@@ -167,7 +207,10 @@ function card(p) {
 async function refresh() {
   try {
     const data = await request("GET", api);
-    $("root").textContent = "Plugin folder: " + data.root;
+    const origin = {argument: "command line", environment: "M6_PLUGIN_DIR", default: "default"}[data.root_source];
+    $("root").textContent = "Plugin folder: " + data.root + (origin ? " (" + origin + ")" : "") +
+      (data.root_fallback ? " \u2014 fallback: " + data.root_fallback : "");
+    setStoredAvailable(data.stored_readings);
     $("plugins").innerHTML = data.plugins.length
       ? data.plugins.map(card).join("")
       : `<p class="empty">No plugins found. Add a folder with a plugin.toml and press Rescan.</p>`;
@@ -268,11 +311,74 @@ function renderRecommendation(r) {
     <small>Rules: ${esc(x.fired_rules.map((f) => f.rule_id + "@" + f.rule_version).join(", ") || "none")}</small></div>`;
 }
 
+function renderSource(source) {
+  if (source.kind === "stored") {
+    const range = new Date(source.from).toLocaleString() + " \u2013 " + new Date(source.to).toLocaleString();
+    return `<div class="source stored"><b>Source: database</b> &middot; plot <code>${esc(source.plot_id)}</code> &middot; ${source.readings} readings &middot; ${esc(range)}</div>`;
+  }
+  return `<div class="source sample"><b>Source: generated sample readings</b> &middot; ${source.readings} readings, not from the database</div>`;
+}
+
+function renderRun(r) {
+  const parts = r.analyses.map(renderAnalysis).concat(r.recommendations.map(renderRecommendation));
+  return renderSource(r.source) + (parts.length ? parts.join("") : `<p class="empty">No enabled plugins.</p>`);
+}
+
 $("run").addEventListener("click", (event) => busy(event.currentTarget, async () => {
   const body = {window: buildWindow(), plant: $("plant").value || "nanas", stage: $("stage").value};
-  const r = await request("POST", `${api}/run`, body);
-  const parts = r.analyses.map(renderAnalysis).concat(r.recommendations.map(renderRecommendation));
-  $("results").innerHTML = parts.length ? parts.join("") : `<p class="empty">No enabled plugins.</p>`;
+  $("results").innerHTML = renderRun(await request("POST", `${api}/run`, body));
+}));
+
+let storedAvailable = null;
+function setStoredAvailable(on) {
+  if (storedAvailable === on) return;
+  storedAvailable = on;
+  $("stored-off").hidden = on;
+  $("stored-form").hidden = !on;
+  if (on) loadPlots();
+}
+
+async function loadPlots() {
+  const select = $("plot-select");
+  try {
+    const plots = await request("GET", "/api/v1/plots");
+    if (!Array.isArray(plots) || plots.length === 0) throw new Error("no plots");
+    select.innerHTML = plots.map((p) =>
+      `<option value="${esc(p.plot_id)}" data-plant="${esc(p.plant || "")}">${esc(p.name || p.plot_id)}</option>`).join("");
+    select.hidden = false;
+    $("plot-input").hidden = true;
+    syncPlant();
+  } catch (e) {
+    select.hidden = true;
+    $("plot-input").hidden = false;
+  }
+}
+
+function selectedPlot() {
+  return $("plot-select").hidden ? $("plot-input").value.trim() : $("plot-select").value;
+}
+
+function syncPlant() {
+  const option = $("plot-select").selectedOptions[0];
+  if (option && option.dataset.plant) $("stored-plant").value = option.dataset.plant;
+}
+$("plot-select").addEventListener("change", syncPlant);
+
+$("run-stored").addEventListener("click", (event) => busy(event.currentTarget, async () => {
+  const plot = selectedPlot();
+  if (!plot) throw new Error("Choose a plot first.");
+  const body = {
+    plot_id: plot,
+    hours: Number($("hours").value),
+    plant: $("stored-plant").value || "nanas",
+    stage: $("stored-stage").value,
+  };
+  try {
+    $("stored-results").innerHTML = renderRun(await request("POST", `${api}/run/stored`, body));
+  } catch (e) {
+    $("stored-results").innerHTML = `<div class="error">${esc(e.message)}</div>`;
+    throw e;
+  }
 }));
 
 refresh();

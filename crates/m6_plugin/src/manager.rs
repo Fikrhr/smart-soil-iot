@@ -10,6 +10,7 @@ use crate::adapter::HealthReport;
 use crate::discovery::{discover, Discovery, Rejection};
 use crate::loader::PluginLoader;
 use crate::registry::{PluginOrigin, PluginRegistry};
+use crate::root::{PluginRoot, RootSource};
 use crate::state::PluginState;
 use crate::version::Version;
 
@@ -94,6 +95,10 @@ pub struct PluginView {
 pub struct Overview {
     /// Plugin root directory.
     pub root: PathBuf,
+    /// Setting that chose the root, when the manager was opened from a [`PluginRoot`].
+    pub root_source: Option<RootSource>,
+    /// Why a configured root was replaced by the default, if it was.
+    pub root_fallback: Option<String>,
     /// Known plugins, sorted by id.
     pub plugins: Vec<PluginView>,
     /// Rejected manifests.
@@ -106,6 +111,7 @@ pub struct Overview {
 /// they are listed alongside dynamic ones.
 pub struct PluginManager {
     root: PathBuf,
+    root_info: Option<PluginRoot>,
     loader: Box<dyn PluginLoader>,
     registry: PluginRegistry,
     discovery: Discovery,
@@ -120,12 +126,20 @@ impl PluginManager {
         let settings = Settings::read(&root.join(SETTINGS_FILE))?;
         Ok(Self {
             root,
+            root_info: None,
             loader: Box::new(loader),
             registry: PluginRegistry::new(),
             discovery: Discovery::default(),
             settings,
             errors: BTreeMap::new(),
         })
+    }
+
+    /// Manager for a resolved [`PluginRoot`]; the overview reports where the root came from.
+    pub fn open(root: PluginRoot, loader: impl PluginLoader + 'static) -> Result<Self> {
+        let mut manager = Self::new(root.path.clone(), loader)?;
+        manager.root_info = Some(root);
+        Ok(manager)
     }
 
     /// Plugin root directory.
@@ -309,6 +323,11 @@ impl PluginManager {
 
         Overview {
             root: self.root.clone(),
+            root_source: self.root_info.as_ref().map(|r| r.source),
+            root_fallback: self
+                .root_info
+                .as_ref()
+                .and_then(|r| r.fallback_reason.clone()),
             plugins: views.into_values().collect(),
             rejected: self.discovery.rejected.clone(),
         }

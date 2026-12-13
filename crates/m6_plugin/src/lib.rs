@@ -35,6 +35,8 @@ pub mod native;
 #[cfg(feature = "host")]
 pub mod registry;
 #[cfg(feature = "host")]
+pub mod root;
+#[cfg(feature = "host")]
 pub mod state;
 #[cfg(feature = "host")]
 pub mod version;
@@ -50,6 +52,8 @@ pub use loader::{NativeLoader, PluginLoader};
 pub use manager::{Overview, PluginManager};
 #[cfg(feature = "host")]
 pub use registry::PluginRegistry;
+#[cfg(feature = "host")]
+pub use root::{PluginRoot, RootSource};
 #[cfg(feature = "host")]
 pub use state::PluginState;
 #[cfg(feature = "host")]

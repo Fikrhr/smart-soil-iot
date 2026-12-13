@@ -5,7 +5,14 @@ edition.workspace = true
 
 [features]
 default = ["host"]
-host = ["dep:async-trait", "dep:axum", "dep:libloading", "dep:tokio", "dep:toml"]
+host = [
+    "dep:async-trait",
+    "dep:axum",
+    "dep:chrono",
+    "dep:libloading",
+    "dep:tokio",
+    "dep:toml",
+]
 
 [dependencies]
 soil_contracts = { workspace = true }
@@ -13,6 +20,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 async-trait = { workspace = true, optional = true }
 axum = { workspace = true, optional = true }
+chrono = { workspace = true, optional = true }
 libloading = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
 toml = { workspace = true, optional = true }
@@ -20,4 +28,5 @@ toml = { workspace = true, optional = true }
 [dev-dependencies]
 async-trait = { workspace = true }
 chrono = { workspace = true }
+soil_contracts = { workspace = true, features = ["mock"] }
 tokio = { workspace = true }
