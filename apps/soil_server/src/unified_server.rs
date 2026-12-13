@@ -31,8 +31,7 @@ use m4_analytics::decision::{
     prescribe, AmendmentAction, AmendmentConfig, DecisionConfig, Prescription,
 };
 use m4_analytics::ThresholdAnalyzer;
-use m5_expert::catalog::InMemoryPlantCatalog;
-use m5_expert::knowledge_base::{InMemoryRuleRepository, KnowledgeBaseRuleEvaluator};
+use m5_expert::knowledge_base::KnowledgeBaseRuleEvaluator;
 use m6_plugin::{NativeLoader, PluginManager, PluginRoot, SourceBuilder};
 use soil_contracts::{
     Analyzer, ContractError, DeviceId, GrowthStage, Parameter, PlantCatalog, PlantId, PlantProfile,
@@ -42,13 +41,13 @@ use soil_contracts::{
 
 struct OrmProvisionHook {
     platform: Arc<OrmPlatform>,
-    catalog: Arc<InMemoryPlantCatalog>,
+    catalog: Arc<dyn PlantCatalog>,
 }
 
 #[async_trait]
 impl DeviceProvisionHook for OrmProvisionHook {
     async fn on_device_provisioned(&self, device_id: &str, name: &str, plot: &M2PlotMeta) {
-        sync_m2_device_to_orm(&self.platform, &self.catalog, device_id, name, plot).await;
+        sync_m2_device_to_orm(&self.platform, self.catalog.as_ref(), device_id, name, plot).await;
     }
 }
 
@@ -61,7 +60,7 @@ fn parse_or_deterministic_uuid(raw: &str) -> uuid::Uuid {
 
 async fn sync_m2_device_to_orm(
     platform: &OrmPlatform,
-    catalog: &InMemoryPlantCatalog,
+    catalog: &dyn PlantCatalog,
     device_slug: &str,
     device_name: &str,
     plot: &M2PlotMeta,
@@ -111,9 +110,9 @@ pub async fn build_unified_router(
     platform: Arc<OrmPlatform>,
     m3_forwarder: Option<M3Forwarder>,
 ) -> (Router, M2HttpState) {
-    let expert_catalog = Arc::new(InMemoryPlantCatalog::new());
-    let expert_rules = Arc::new(InMemoryRuleRepository::new());
-    seed_expert_knowledge(&expert_catalog, &expert_rules).await;
+    let expert_catalog: Arc<dyn PlantCatalog> = platform.clone();
+    let expert_rules: Arc<dyn RuleRepository> = platform.clone();
+    seed_expert_knowledge(expert_catalog.as_ref(), expert_rules.as_ref()).await;
 
     let hook = Arc::new(OrmProvisionHook {
         platform: platform.clone(),
@@ -138,7 +137,14 @@ pub async fn build_unified_router(
             .collect()
     };
     for (dev_id, dev_name, plot_meta) in initial_devices {
-        sync_m2_device_to_orm(&platform, &expert_catalog, &dev_id, &dev_name, &plot_meta).await;
+        sync_m2_device_to_orm(
+            &platform,
+            expert_catalog.as_ref(),
+            &dev_id,
+            &dev_name,
+            &plot_meta,
+        )
+        .await;
     }
 
     let expert_reco_router = Router::new()
@@ -500,8 +506,8 @@ async fn prescription_device(
 #[derive(Clone)]
 struct ExpertRecoState {
     platform: Arc<OrmPlatform>,
-    catalog: Arc<InMemoryPlantCatalog>,
-    rules: Arc<InMemoryRuleRepository>,
+    catalog: Arc<dyn PlantCatalog>,
+    rules: Arc<dyn RuleRepository>,
 }
 
 #[derive(Deserialize)]
@@ -660,7 +666,7 @@ async fn expert_recommendations(
     Ok(Json(out))
 }
 
-async fn seed_expert_knowledge(catalog: &InMemoryPlantCatalog, rules: &InMemoryRuleRepository) {
+async fn seed_expert_knowledge(catalog: &dyn PlantCatalog, rules: &dyn RuleRepository) {
     let nanas = PlantId::new("nanas");
     let padi = PlantId::new("padi-gambut");
 
@@ -681,48 +687,55 @@ async fn seed_expert_knowledge(catalog: &InMemoryPlantCatalog, rules: &InMemoryR
         })
         .await;
 
-    let _ = rules
-        .upsert_rule(TreatmentRule {
-            rule_id: "R-NANAS-DRY-1".into(),
-            plant_id: nanas,
-            stage: Some(GrowthStage::Flowering),
-            condition: RuleCondition {
-                risk_kind: RiskKind::Dryness,
-                min_level: RiskLevel::High,
-            },
-            action: "Siram nanas 2x sehari selama fase berbunga".into(),
-            priority: Priority::Urgent,
-            rationale: "Nanas sensitif kekeringan saat berbunga; risiko gagal bakal buah".into(),
-            version: String::new(),
-            authored_by: UserId::new(),
-            updated_at: Utc::now(),
-        })
-        .await;
+    let nanas_rules = rules.list_rules(&nanas).await.unwrap_or_default();
+    if !nanas_rules.iter().any(|r| r.rule_id == "R-NANAS-DRY-1") {
+        let _ = rules
+            .upsert_rule(TreatmentRule {
+                rule_id: "R-NANAS-DRY-1".into(),
+                plant_id: nanas,
+                stage: Some(GrowthStage::Flowering),
+                condition: RuleCondition {
+                    risk_kind: RiskKind::Dryness,
+                    min_level: RiskLevel::High,
+                },
+                action: "Siram nanas 2x sehari selama fase berbunga".into(),
+                priority: Priority::Urgent,
+                rationale: "Nanas sensitif kekeringan saat berbunga; risiko gagal bakal buah"
+                    .into(),
+                version: String::new(),
+                authored_by: UserId::new(),
+                updated_at: Utc::now(),
+            })
+            .await;
+    }
 
-    let _ = rules
-        .upsert_rule(TreatmentRule {
-            rule_id: "R-PADI-WET-1".into(),
-            plant_id: padi,
-            stage: None,
-            condition: RuleCondition {
-                risk_kind: RiskKind::Waterlogging,
-                min_level: RiskLevel::Medium,
-            },
-            action: "Buka saluran drainase tersier untuk menurunkan tinggi muka air".into(),
-            priority: Priority::Normal,
-            rationale: "Genangan berkepanjangan menurunkan aerasi akar padi gambut".into(),
-            version: String::new(),
-            authored_by: UserId::new(),
-            updated_at: Utc::now(),
-        })
-        .await;
+    let padi_rules = rules.list_rules(&padi).await.unwrap_or_default();
+    if !padi_rules.iter().any(|r| r.rule_id == "R-PADI-WET-1") {
+        let _ = rules
+            .upsert_rule(TreatmentRule {
+                rule_id: "R-PADI-WET-1".into(),
+                plant_id: padi,
+                stage: None,
+                condition: RuleCondition {
+                    risk_kind: RiskKind::Waterlogging,
+                    min_level: RiskLevel::Medium,
+                },
+                action: "Buka saluran drainase tersier untuk menurunkan tinggi muka air".into(),
+                priority: Priority::Normal,
+                rationale: "Genangan berkepanjangan menurunkan aerasi akar padi gambut".into(),
+                version: String::new(),
+                authored_by: UserId::new(),
+                updated_at: Utc::now(),
+            })
+            .await;
+    }
 }
 
 /// M6 plugin routes (`/api/v1/plugins/*`) backed by plugins loaded at runtime from the plugin
 /// directory (`M6_PLUGIN_DIR`, else the `m6_plugin` default). Stored-reading runs read the M3
 /// platform through [`ReadingSource`]; the M5 knowledge-base evaluator is installed as a static
 /// plugin so runs still produce recommendations.
-async fn plugin_router(platform: Arc<OrmPlatform>, rules: Arc<InMemoryRuleRepository>) -> Router {
+async fn plugin_router(platform: Arc<OrmPlatform>, rules: Arc<dyn RuleRepository>) -> Router {
     let root = PluginRoot::resolve(None);
     if let Some(reason) = &root.fallback_reason {
         println!("Plugin M6         : fallback ({reason})");
