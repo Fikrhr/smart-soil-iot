@@ -47,13 +47,25 @@ fn smooth_series(series: &[(DateTime<Utc>, f32)]) -> Vec<(DateTime<Utc>, f32)> {
         .collect()
 }
 
+/// Ringkasan statistik per parameter hasil ekstraksi monadik pipeline.
+struct ParamSummary {
+    param: Parameter,
+    /// Rata-rata seluruh jendela historis (dipakai untuk ringkasan provenance).
+    mean: Option<f32>,
+    /// Nilai terkini hasil penghalusan SMA-3 (dipakai untuk evaluasi risiko & SQI saat ini).
+    latest: Option<f32>,
+    trend: Option<Trend>,
+}
+
 /// Jalankan pipeline analitik fungsional secara monadik tanpa mutasi variabel.
 ///
 /// Parameter `window: &ReadingWindow` (dari `soil_contracts`) adalah wadah kumpulan
 /// data pembacaan sensor milik satu petak (`plot_id`) pada rentang waktu `from..to`.
 /// Pipeline mengekstrak deret tiap parameter lewat `window.series(param)`, menghaluskannya
-/// dengan SMA-3, lalu menghitung rata-rata, tren (`trends::evaluate_trend`), SQI,
-/// prakiraan 12 jam (`forecast::forecast_soil`), skor risiko, dan deteksi anomali.
+/// dengan SMA-3, lalu menghitung rata-rata jendela (historis), kondisi terkini terhaluskan
+/// (`latest` untuk skor risiko & SQI agar transisi kering↔jenuh tidak tertutupi rata-rata
+/// 24 jam), tren (`trends::evaluate_trend`), prakiraan 12 jam (`forecast::forecast_soil`),
+/// dan deteksi anomali.
 pub fn process_soil_pipeline(window: &ReadingWindow) -> Result<AnalysisResult> {
     let moisture = ordered_finite_series(window, Parameter::Moisture);
     if moisture.is_empty() {
@@ -64,9 +76,8 @@ pub fn process_soil_pipeline(window: &ReadingWindow) -> Result<AnalysisResult> {
 
     // Evaluasi setiap parameter terpantau (Moisture, Ph, Ec, Temperature, Npk) secara fungsional:
     // parameter yang tidak punya data valid di-skip oleh `filter_map`, sisanya diurutkan,
-    // dihaluskan (SMA-3), lalu dihitung rata-rata dan tren per jamnya menjadi tuple
-    // `(Parameter, Option<f32>, Option<Trend>)`.
-    let per_param: Vec<(Parameter, Option<f32>, Option<Trend>)> = MONITORED_PARAMETERS
+    // dihaluskan (SMA-3), lalu dihitung rata-rata jendela, nilai terkini terhaluskan, dan tren per jam.
+    let per_param: Vec<ParamSummary> = MONITORED_PARAMETERS
         .iter()
         .filter_map(|&param| {
             let raw = ordered_finite_series(window, param);
@@ -76,20 +87,25 @@ pub fn process_soil_pipeline(window: &ReadingWindow) -> Result<AnalysisResult> {
             let smoothed = smooth_series(&raw);
             let vals_f64: Vec<f64> = smoothed.iter().map(|(_, v)| f64::from(*v)).collect();
             let mean = statistics::mean(&vals_f64).map(|avg| avg as f32);
+            let latest = smoothed.last().map(|&(_, v)| v);
             let trend = trends::evaluate_trend(param, &smoothed, confidence);
-            Some((param, mean, trend))
+            Some(ParamSummary {
+                param,
+                mean,
+                latest,
+                trend,
+            })
         })
         .collect();
 
-    // Closure pencari rata-rata per parameter dari hasil `per_param`:
-    // - `find_map` mencari elemen pertama yang mengembalikan `Some`.
-    // - `(param == target).then_some(mean)` mengubah kecocokan bool menjadi `Option<Option<f32>>`.
-    // - `.flatten()` meratakan `Option<Option<f32>>` menjadi `Option<f32>` sehingga
-    //   pencarian langsung mengembalikan nilai rata-rata jika parameter ditemukan dan valid.
-    let mean_for = |target: Parameter| -> Option<f32> {
+    // Closure pencari nilai terkini terhaluskan per parameter dari hasil `per_param`:
+    // evaluasi risiko & SQI memakai nilai terkini SMA-3 agar perubahan kondisi tanah
+    // (mis. dari kering 0% menjadi tergenang 100%) langsung tercermin dan konsisten dengan
+    // deteksi anomali, prakiraan EMA, serta preskripsi DSS.
+    let latest_for = |target: Parameter| -> Option<f32> {
         per_param
             .iter()
-            .find_map(|&(param, mean, _)| (param == target).then_some(mean).flatten())
+            .find_map(|item| (item.param == target).then_some(item.latest).flatten())
     };
 
     let param_label = |param: Parameter| match param {
@@ -100,14 +116,14 @@ pub fn process_soil_pipeline(window: &ReadingWindow) -> Result<AnalysisResult> {
         Parameter::Npk => "mean_npk_pct",
     };
 
-    let mean_moisture = mean_for(Parameter::Moisture).unwrap_or(0.0);
-    let mean_ph = mean_for(Parameter::Ph);
-    let mean_ec = mean_for(Parameter::Ec);
+    let current_moisture = latest_for(Parameter::Moisture).unwrap_or(0.0);
+    let current_ph = latest_for(Parameter::Ph);
+    let current_ec = latest_for(Parameter::Ec);
 
-    let sqi_inputs: Vec<String> = mean_ph
-        .zip(mean_ec)
+    let sqi_inputs: Vec<String> = current_ph
+        .zip(current_ec)
         .and_then(|(ph, ec)| {
-            sqi::calculate_sqi(f64::from(mean_moisture), f64::from(ph), f64::from(ec)).ok()
+            sqi::calculate_sqi(f64::from(current_moisture), f64::from(ph), f64::from(ec)).ok()
         })
         .map(|idx| {
             vec![
@@ -145,29 +161,33 @@ pub fn process_soil_pipeline(window: &ReadingWindow) -> Result<AnalysisResult> {
         })
         .unwrap_or_default();
 
-    let inputs: Vec<String> =
-        [
-            format!("samples={}", moisture.len()),
-            format!("aggregation=sma_{SMA_WINDOW}"),
-        ]
-        .into_iter()
-        .chain(per_param.iter().filter_map(|&(param, mean, _)| {
-            mean.map(|avg| format!("{}={avg:.2}", param_label(param)))
-        }))
-        .chain(sqi_inputs)
-        .chain(forecast_inputs)
-        .collect();
+    let inputs: Vec<String> = [
+        format!("samples={}", moisture.len()),
+        format!("aggregation=sma_{SMA_WINDOW}"),
+        format!("risk_basis=latest_sma_{SMA_WINDOW}"),
+        format!("current_moisture_pct={current_moisture:.2}"),
+    ]
+    .into_iter()
+    .chain(current_ph.map(|v| format!("current_ph={v:.2}")))
+    .chain(current_ec.map(|v| format!("current_ec_ms_cm={v:.2}")))
+    .chain(per_param.iter().filter_map(|item| {
+        item.mean
+            .map(|avg| format!("{}={avg:.2}", param_label(item.param)))
+    }))
+    .chain(sqi_inputs)
+    .chain(forecast_inputs)
+    .collect();
 
     let trends: Vec<Trend> = per_param
         .into_iter()
-        .filter_map(|(_, _, trend)| trend)
+        .filter_map(|item| item.trend)
         .collect();
 
     let risks = anomaly::evaluate_risks_full(
         &anomaly::RiskInputs {
-            mean_moisture,
-            mean_ph,
-            mean_ec,
+            mean_moisture: current_moisture,
+            mean_ph: current_ph,
+            mean_ec: current_ec,
         },
         confidence,
     );
