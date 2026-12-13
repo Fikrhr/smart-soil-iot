@@ -3,8 +3,6 @@ use super::*;
 fn new_plot(name: &str) -> NewPlot {
     NewPlot {
         name: name.into(),
-        latitude: None,
-        longitude: None,
         area_ha: None,
         plant: None,
     }
@@ -31,15 +29,7 @@ fn empty_name_is_rejected() {
 }
 
 #[test]
-fn coordinates_and_area_are_validated() {
-    let mut p = new_plot("X");
-    p.latitude = Some(91.0);
-    assert!(PlotMeta::from_new(p).is_err());
-
-    let mut p = new_plot("X");
-    p.longitude = Some(-181.0);
-    assert!(PlotMeta::from_new(p).is_err());
-
+fn area_is_validated() {
     let mut p = new_plot("X");
     p.area_ha = Some(0.0);
     assert!(PlotMeta::from_new(p).is_err());
@@ -49,8 +39,6 @@ fn coordinates_and_area_are_validated() {
     assert!(PlotMeta::from_new(p).is_err());
 
     let mut p = new_plot("X");
-    p.latitude = Some(-0.5);
-    p.longitude = Some(117.1);
     p.area_ha = Some(1.5);
     assert!(PlotMeta::from_new(p).is_ok());
 }

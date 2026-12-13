@@ -136,3 +136,51 @@ fn test_parse_m1_snapshot_normal_and_null_error() {
     assert_eq!(reading_fault.quality, QualityFlag::Bad);
     assert!(should_trigger_buzzer(reading_fault.quality));
 }
+
+#[test]
+fn test_parse_m1_refactored_snapshot_npk_pct_and_ec_ms_cm() {
+    let m1_v2_json = r#"{
+        "type": "snapshot",
+        "cycle": 5,
+        "soil_moisture": {"status": "ok", "raw": 1150, "pct": 66.2},
+        "temperature": {"status": "ok", "c": 27.8},
+        "npk": {"status": "ok", "category_code": 2, "category": "ideal", "npk_pct": 52.4},
+        "ph": {"status": "ok", "raw_12bit": 2000, "adc_10bit": 500, "value": 4.5},
+        "tds_ec": {"status": "ok", "raw_12bit": 820, "voltage": 0.660, "ec_ms_cm": 0.540, "tds_ppm": 270.0, "temp_compensated": true}
+    }"#;
+    let raw = parse_m1_snapshot_json(
+        m1_v2_json,
+        "evt-m1-v2-ok",
+        "ESP32-GAMBUT-01",
+        "2026-12-07T05:00:00Z",
+        2000,
+    )
+    .unwrap();
+    let reading = validate_and_transform(&raw, &sample_plot()).unwrap();
+    assert_eq!(reading.quality, QualityFlag::Good);
+    assert_eq!(reading.npk_category, NutrientCategory::Ideal);
+    assert!((reading.npk_pct - 52.4).abs() < 1e-4);
+    assert!((reading.ec_ms_cm - 0.540).abs() < 1e-4);
+    assert!(!should_trigger_buzzer(reading.quality));
+
+    let m1_v2_null_ec = r#"{
+        "type": "snapshot",
+        "cycle": 6,
+        "soil_moisture": {"status": "error", "raw": 0, "pct": null},
+        "temperature": {"status": "ok", "c": 27.8},
+        "npk": {"status": "ok", "category_code": 2, "category": "ideal", "npk_pct": 52.4},
+        "ph": {"status": "ok", "raw_12bit": 2000, "adc_10bit": 500, "value": 4.5},
+        "tds_ec": {"status": "error", "raw_12bit": 0, "voltage": null, "ec_ms_cm": null, "tds_ppm": null, "temp_compensated": false}
+    }"#;
+    let raw_err = parse_m1_snapshot_json(
+        m1_v2_null_ec,
+        "evt-m1-v2-err",
+        "ESP32-GAMBUT-01",
+        "2026-12-07T05:01:00Z",
+        2060,
+    )
+    .unwrap();
+    let reading_err = validate_and_transform(&raw_err, &sample_plot()).unwrap();
+    assert_eq!(reading_err.quality, QualityFlag::Bad);
+    assert!(should_trigger_buzzer(reading_err.quality));
+}

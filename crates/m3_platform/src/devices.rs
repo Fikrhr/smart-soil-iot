@@ -3,7 +3,7 @@ use soil_contracts::{ContractError, DeviceId, PlotId, Result};
 
 const MAX_TEXT_CHARS: usize = 100;
 
-/// Metadata satu perangkat IoT: apa namanya, di wilayah mana, dan di titik mana ia dipasang.
+/// Metadata satu perangkat IoT: apa namanya, di wilayah mana, dan terpasang di petak mana.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DeviceMeta {
     pub device_id: DeviceId,
@@ -11,8 +11,6 @@ pub struct DeviceMeta {
     pub external_id: Option<String>,
     pub name: String,
     pub region: Option<String>,
-    pub latitude: Option<f64>,
-    pub longitude: Option<f64>,
     pub plot_id: Option<PlotId>,
     pub plant: Option<String>,
 }
@@ -22,8 +20,6 @@ pub struct NewDevice {
     pub external_id: Option<String>,
     pub name: String,
     pub region: Option<String>,
-    pub latitude: Option<f64>,
-    pub longitude: Option<f64>,
     pub plot_id: Option<PlotId>,
     pub plant: Option<String>,
 }
@@ -49,32 +45,17 @@ fn clean_optional(label: &str, value: Option<&str>) -> Result<Option<String>> {
         .transpose()
 }
 
-fn check_coordinates(latitude: Option<f64>, longitude: Option<f64>) -> Result<()> {
-    if latitude.is_some_and(|v| !(-90.0..=90.0).contains(&v)) {
-        return Err(ContractError::Validation("latitude di luar -90..90".into()));
-    }
-    if longitude.is_some_and(|v| !(-180.0..=180.0).contains(&v)) {
-        return Err(ContractError::Validation(
-            "longitude di luar -180..180".into(),
-        ));
-    }
-    Ok(())
-}
-
 impl DeviceMeta {
     pub fn from_new(new: NewDevice) -> Result<Self> {
         Self::from_new_with_id(DeviceId::new(), new)
     }
 
     pub fn from_new_with_id(device_id: DeviceId, new: NewDevice) -> Result<Self> {
-        check_coordinates(new.latitude, new.longitude)?;
         Ok(Self {
             device_id,
             external_id: clean_optional("id eksternal perangkat", new.external_id.as_deref())?,
             name: clean_required("nama perangkat", &new.name)?,
             region: clean_optional("nama wilayah", new.region.as_deref())?,
-            latitude: new.latitude,
-            longitude: new.longitude,
             plot_id: new.plot_id,
             plant: clean_optional("nama tanaman", new.plant.as_deref())?,
         })

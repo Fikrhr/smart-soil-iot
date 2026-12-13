@@ -3,164 +3,368 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
     <title>M5 - Dashboard Pakar Tanaman</title>
     <link rel="stylesheet" href="/style.css" />
   </head>
   <body>
-    <header>
-      <h1>Dashboard Pakar &mdash; M5 Sistem Pakar Tanaman</h1>
-      <p class="subtitle">
-        Kelola katalog tanaman, tulis aturan perlakuan, dan lihat petak yang sedang
-        menanam tanaman tertentu.
-      </p>
-      <nav class="tabs">
-        <button type="button" class="tab active" data-view="view-plant">🌱 Tambah tanaman</button>
-        <button type="button" class="tab" data-view="view-rule">📋 Rekomendasi perlakuan</button>
-        <button type="button" class="tab" data-view="view-assign">🔍 Filter petak</button>
-      </nav>
-    </header>
+    <div class="app-shell">
+      <aside class="sidebar" id="sidebar" aria-label="Navigasi utama">
+        <div class="sidebar-brand">
+          <span class="logo" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 3c3 4 6 6.5 6 10a6 6 0 0 1-12 0c0-3.5 3-6 6-10z" />
+              <path d="M12 21v-5" />
+            </svg>
+          </span>
+          <div class="brand-text">
+            <h1>Smart Soil IoT</h1>
+            <p>Dashboard Pakar &middot; M5</p>
+          </div>
+          <button type="button" class="sidebar-close" id="sidebar-close" aria-label="Tutup menu">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <path d="M6 6l12 12M18 6L6 18" />
+            </svg>
+          </button>
+        </div>
 
-    <main>
-      <section class="card view active" id="view-plant">
-        <h2>Tambah tanaman</h2>
-        <form id="form-plant">
-          <label>
-            Id tanaman
-            <input name="plant_id" placeholder="mis. nanas" required />
-          </label>
-          <label>
-            Nama tampilan
-            <input name="display_name" placeholder="mis. Nanas" required />
-          </label>
-          <label>
-            Fase tumbuh yang relevan (boleh kosong = semua fase)
-            <select name="applicable_stages" multiple size="5">
-              <option value="seedling">Seedling</option>
-              <option value="vegetative">Vegetative</option>
-              <option value="flowering">Flowering</option>
-              <option value="fruiting">Fruiting</option>
-              <option value="harvest">Harvest</option>
-            </select>
-          </label>
-          <label>
-            Catatan (opsional)
-            <textarea name="notes" rows="2"></textarea>
-          </label>
-          <button type="submit">Tambah tanaman</button>
-        </form>
-        <p class="status" id="status-plant"></p>
-        <h3>Katalog tanaman</h3>
-        <table id="table-plants">
-          <thead>
-            <tr>
-              <th>Id</th>
-              <th>Nama</th>
-              <th>Fase relevan</th>
-              <th>Catatan</th>
-            </tr>
-          </thead>
-          <tbody></tbody>
-        </table>
-      </section>
+        <nav class="side-nav" role="tablist" aria-label="Navigasi dashboard pakar">
+          <button type="button" class="side-link active" role="tab" aria-selected="true" data-view="view-overview" data-title="Tanaman &amp; rekomendasi">
+            <svg class="side-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z" />
+            </svg>
+            <span>Tanaman &amp; rekomendasi</span>
+          </button>
+          <button type="button" class="side-link" role="tab" aria-selected="false" data-view="view-plant" data-title="Tambah tanaman">
+            <svg class="side-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 21v-8M12 13c0-4 3-6 7-6 0 4-3 7-7 7zM12 15c0-3-2-5-6-5 0 3 2 5 6 5z" />
+            </svg>
+            <span>Tambah tanaman</span>
+          </button>
+          <button type="button" class="side-link" role="tab" aria-selected="false" data-view="view-rule" data-title="Rekomendasi perlakuan">
+            <svg class="side-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M9 4h6a1 1 0 0 1 1 1v1H8V5a1 1 0 0 1 1-1zM8 6H6a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V7a1 1 0 0 0-1-1h-2M9 12h6M9 16h4" />
+            </svg>
+            <span>Rekomendasi perlakuan</span>
+          </button>
+          <button type="button" class="side-link" role="tab" aria-selected="false" data-view="view-assign" data-title="Filter petak">
+            <svg class="side-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 5h18l-7 8v6l-4 2v-8z" />
+            </svg>
+            <span>Filter petak</span>
+          </button>
+        </nav>
+      </aside>
 
-      <section class="card view" id="view-rule">
-        <h2>Tambah data rekomendasi perlakuan</h2>
-        <form id="form-rule">
-          <label>
-            Id aturan
-            <input name="rule_id" placeholder="mis. R-NANAS-DRY" required />
-          </label>
-          <label>
-            Tanaman
-            <select name="plant_id" id="rule-plant-select" required></select>
-          </label>
-          <label>
-            Fase tumbuh (kosong = semua fase)
-            <select name="stage">
-              <option value="">(semua fase)</option>
-              <option value="seedling">Seedling</option>
-              <option value="vegetative">Vegetative</option>
-              <option value="flowering">Flowering</option>
-              <option value="fruiting">Fruiting</option>
-              <option value="harvest">Harvest</option>
-            </select>
-          </label>
-          <label>
-            Risiko pemicu
-            <select name="risk_kind">
-              <option value="waterlogging">Waterlogging</option>
-              <option value="dryness">Dryness</option>
-              <option value="ph_shift">PhShift</option>
-              <option value="ec_anomaly">EcAnomaly</option>
-            </select>
-          </label>
-          <label>
-            Ambang minimum
-            <select name="min_level">
-              <option value="low">Low</option>
-              <option value="medium">Medium</option>
-              <option value="high" selected>High</option>
-              <option value="critical">Critical</option>
-            </select>
-          </label>
-          <label>
-            Tindakan yang disarankan
-            <input name="action" placeholder="mis. Siram nanas 2x sehari" required />
-          </label>
-          <label>
-            Prioritas
-            <select name="priority">
-              <option value="low">Low</option>
-              <option value="normal" selected>Normal</option>
-              <option value="urgent">Urgent</option>
-            </select>
-          </label>
-          <label>
-            Rasional / alasan
-            <textarea name="rationale" rows="2" placeholder="mengapa aturan ini dibuat"></textarea>
-          </label>
-          <button type="submit">Simpan aturan</button>
-        </form>
-        <p class="status" id="status-rule"></p>
-        <h3>Aturan tersimpan untuk tanaman terpilih</h3>
-        <select id="rules-plant-filter"></select>
-        <table id="table-rules">
-          <thead>
-            <tr>
-              <th>Id</th>
-              <th>Versi</th>
-              <th>Fase</th>
-              <th>Kondisi</th>
-              <th>Tindakan</th>
-              <th>Prioritas</th>
-            </tr>
-          </thead>
-          <tbody></tbody>
-        </table>
-      </section>
+      <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
 
-      <section class="card view" id="view-assign">
-        <h2>Filter petak berdasarkan tanaman yang ditanam</h2>
-        <form id="form-assign">
-          <label>
-            Tanaman
-            <select name="plant_id" id="assign-plant-select" required></select>
-          </label>
-          <label>
-            Id petak (kosongkan untuk membuat id contoh baru)
-            <input name="plot_id" placeholder="uuid petak, opsional" />
-          </label>
-          <button type="submit">Tandai petak menanam tanaman ini</button>
-        </form>
-        <p class="status" id="status-assign"></p>
+      <div class="main-shell">
+        <header class="topbar">
+          <div class="topbar-left">
+            <button type="button" class="menu-toggle" id="menu-toggle" aria-label="Buka menu" aria-expanded="false">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                <path d="M4 6h16M4 12h16M4 18h16" />
+              </svg>
+            </button>
+            <div class="topbar-title">
+              <span class="eyebrow">Dashboard Pakar</span>
+              <strong id="page-title">Tanaman &amp; rekomendasi</strong>
+            </div>
+          </div>
+        </header>
 
-        <label>
-          Tampilkan petak yang menanam
-          <select id="filter-plant-select"></select>
-        </label>
-        <ul id="list-plots"></ul>
-      </section>
-    </main>
+        <main class="app-main">
+          <!-- ===================== Tanaman & rekomendasi ===================== -->
+          <section class="tab-panel view active" id="view-overview">
+            <div class="section-head">
+              <div>
+                <h1>Tanaman &amp; rekomendasi</h1>
+                <p class="muted">Tiap petak dari M3 beserta tanamannya, skor risiko dari M4, dan rekomendasi perlakuan dari M5.</p>
+              </div>
+            </div>
+            <div class="card">
+              <div class="toolbar">
+                <label class="field">
+                  <span>Fase tumbuh</span>
+                  <select id="overview-stage">
+                    <option value="seedling">Seedling</option>
+                    <option value="vegetative" selected>Vegetative</option>
+                    <option value="flowering">Flowering</option>
+                    <option value="fruiting">Fruiting</option>
+                    <option value="harvest">Harvest</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>Data yang dianalisis</span>
+                  <select id="overview-hours">
+                    <option value="1">1 jam terakhir</option>
+                    <option value="6">6 jam terakhir</option>
+                    <option value="24" selected>24 jam terakhir</option>
+                    <option value="168">7 hari terakhir</option>
+                  </select>
+                </label>
+                <button type="button" class="btn btn-primary" id="overview-refresh">Muat ulang</button>
+              </div>
+              <p class="muted small">Fase tumbuh belum disimpan di sistem, jadi dipilih di sini dan berlaku untuk semua petak.</p>
+            </div>
+            <p class="status" id="overview-state" role="status"></p>
+
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h2>Tanaman terdaftar</h2>
+                  <p class="muted small">Dari katalog M5 dan nama tanaman yang tercatat di petak M3. Tanaman baru langsung muncul di sini.</p>
+                </div>
+              </div>
+              <div class="table-wrap">
+                <table id="table-overview-plants">
+                  <thead>
+                    <tr>
+                      <th>Tanaman</th>
+                      <th>Kunci aturan</th>
+                      <th>Petak</th>
+                      <th>Aturan pakar</th>
+                    </tr>
+                  </thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="plot-grid" id="overview-grid"></div>
+          </section>
+
+          <!-- ===================== Tambah tanaman ===================== -->
+          <section class="tab-panel view" id="view-plant">
+            <div class="section-head">
+              <div>
+                <h1>Tambah tanaman</h1>
+                <p class="muted">Daftarkan tanaman ke katalog. Tanaman yang terdaftar muncul sebagai pilihan di menu lain.</p>
+              </div>
+            </div>
+            <div class="split">
+              <div class="card">
+                <div class="card-head">
+                  <div>
+                    <h2>Tanaman baru</h2>
+                    <p class="muted small">Cukup isi nama; id dibuat otomatis.</p>
+                  </div>
+                </div>
+                <form id="form-plant">
+                  <label class="field">
+                    <span>Nama tanaman</span>
+                    <input name="display_name" placeholder="mis. Nanas" required />
+                  </label>
+                  <details>
+                    <summary>Opsi lanjutan</summary>
+                    <label class="field">
+                      <span>Id tanaman (kosong = otomatis dari nama)</span>
+                      <input name="plant_id" placeholder="mis. nanas" />
+                    </label>
+                    <label class="field">
+                      <span>Fase tumbuh yang relevan (kosong = semua fase)</span>
+                      <select name="applicable_stages" multiple size="5">
+                        <option value="seedling">Seedling</option>
+                        <option value="vegetative">Vegetative</option>
+                        <option value="flowering">Flowering</option>
+                        <option value="fruiting">Fruiting</option>
+                        <option value="harvest">Harvest</option>
+                      </select>
+                    </label>
+                    <label class="field">
+                      <span>Catatan</span>
+                      <textarea name="notes" rows="2"></textarea>
+                    </label>
+                  </details>
+                  <button type="submit" class="btn btn-primary">Tambah tanaman</button>
+                </form>
+                <p class="status" id="status-plant" role="status"></p>
+              </div>
+
+              <div class="card">
+                <div class="card-head">
+                  <div>
+                    <h2>Katalog tanaman</h2>
+                    <p class="muted small">Semua tanaman yang sudah didaftarkan.</p>
+                  </div>
+                </div>
+                <div class="table-wrap">
+                  <table id="table-plants">
+                    <thead>
+                      <tr>
+                        <th>Id</th>
+                        <th>Nama</th>
+                        <th>Fase relevan</th>
+                        <th>Catatan</th>
+                      </tr>
+                    </thead>
+                    <tbody></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- ===================== Rekomendasi perlakuan ===================== -->
+          <section class="tab-panel view" id="view-rule">
+            <div class="section-head">
+              <div>
+                <h1>Rekomendasi perlakuan</h1>
+                <p class="muted">Tulis aturan: <em>jika</em> risiko tertentu mencapai suatu tingkat pada tanaman ini, <em>maka</em> lakukan tindakan ini.</p>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h2>Aturan baru</h2>
+                  <p class="muted small">Menyimpan dengan id aturan yang sudah ada membuat versi baru.</p>
+                </div>
+              </div>
+              <form id="form-rule">
+                <div class="form-grid">
+                  <label class="field">
+                    <span>Tanaman</span>
+                    <select name="plant_id" id="rule-plant-select" required></select>
+                  </label>
+                  <label class="field">
+                    <span>Jika risiko</span>
+                    <select name="risk_kind">
+                      <option value="waterlogging">Waterlogging</option>
+                      <option value="dryness">Dryness</option>
+                      <option value="ph_shift">PhShift</option>
+                      <option value="ec_anomaly">EcAnomaly</option>
+                    </select>
+                  </label>
+                  <label class="field">
+                    <span>Mencapai tingkat</span>
+                    <select name="min_level">
+                      <option value="low">Low</option>
+                      <option value="medium">Medium</option>
+                      <option value="high" selected>High</option>
+                      <option value="critical">Critical</option>
+                    </select>
+                  </label>
+                  <label class="field">
+                    <span>Prioritas</span>
+                    <select name="priority">
+                      <option value="low">Low</option>
+                      <option value="normal" selected>Normal</option>
+                      <option value="urgent">Urgent</option>
+                    </select>
+                  </label>
+                </div>
+                <label class="field">
+                  <span>Maka tindakan</span>
+                  <input name="action" placeholder="mis. Siram nanas 2x sehari" required />
+                </label>
+                <details id="rule-advanced">
+                  <summary>Opsi lanjutan</summary>
+                  <div class="form-grid">
+                    <label class="field">
+                      <span>Fase tumbuh (kosong = semua fase)</span>
+                      <select name="stage">
+                        <option value="">(semua fase)</option>
+                        <option value="seedling">Seedling</option>
+                        <option value="vegetative">Vegetative</option>
+                        <option value="flowering">Flowering</option>
+                        <option value="fruiting">Fruiting</option>
+                        <option value="harvest">Harvest</option>
+                      </select>
+                    </label>
+                    <label class="field">
+                      <span>Id aturan (kosong = otomatis)</span>
+                      <input name="rule_id" placeholder="mis. R-NANAS-DRY-1" />
+                    </label>
+                  </div>
+                  <label class="field">
+                    <span>Alasan / rasional</span>
+                    <textarea name="rationale" rows="2" placeholder="mengapa aturan ini dibuat"></textarea>
+                  </label>
+                </details>
+                <button type="submit" class="btn btn-primary">Simpan aturan</button>
+              </form>
+              <p class="status" id="status-rule" role="status"></p>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h2>Aturan tersimpan</h2>
+                  <p class="muted small">Versi terbaru tiap aturan untuk tanaman terpilih.</p>
+                </div>
+                <label class="field inline-field">
+                  <span>Tanaman</span>
+                  <select id="rules-plant-filter"></select>
+                </label>
+              </div>
+              <div class="table-wrap">
+                <table id="table-rules">
+                  <thead>
+                    <tr>
+                      <th>Id</th>
+                      <th>Versi</th>
+                      <th>Fase</th>
+                      <th>Kondisi</th>
+                      <th>Tindakan</th>
+                      <th>Prioritas</th>
+                      <th></th>
+                    </tr>
+                  </thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          <!-- ===================== Filter petak ===================== -->
+          <section class="tab-panel view" id="view-assign">
+            <div class="section-head">
+              <div>
+                <h1>Filter petak</h1>
+                <p class="muted">Tandai petak yang menanam suatu tanaman, lalu lihat petak per tanaman.</p>
+              </div>
+            </div>
+            <div class="split">
+              <div class="card">
+                <div class="card-head">
+                  <div>
+                    <h2>Tandai petak</h2>
+                    <p class="muted small">Petak yang sudah ada berpindah ke tanaman yang dipilih.</p>
+                  </div>
+                </div>
+                <form id="form-assign">
+                  <label class="field">
+                    <span>Tanaman</span>
+                    <select name="plant_id" id="assign-plant-select" required></select>
+                  </label>
+                  <label class="field">
+                    <span>Id petak (kosong = buat id contoh baru)</span>
+                    <input name="plot_id" placeholder="uuid petak, opsional" />
+                  </label>
+                  <button type="submit" class="btn btn-primary">Tandai petak menanam tanaman ini</button>
+                </form>
+                <p class="status" id="status-assign" role="status"></p>
+              </div>
+
+              <div class="card">
+                <div class="card-head">
+                  <div>
+                    <h2>Petak per tanaman</h2>
+                    <p class="muted small">Daftar id petak yang menanam tanaman terpilih.</p>
+                  </div>
+                  <label class="field inline-field">
+                    <span>Tampilkan petak yang menanam</span>
+                    <select id="filter-plant-select"></select>
+                  </label>
+                </div>
+                <ul id="list-plots"></ul>
+              </div>
+            </div>
+          </section>
+        </main>
+      </div>
+    </div>
 
     <script src="/script.js"></script>
   </body>

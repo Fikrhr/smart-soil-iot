@@ -30,12 +30,34 @@ Buka `http://127.0.0.1:3001` (sudah terisi data contoh: tanaman "nanas"/"padi-ga
 aturan perlakuan). Endpoint API: `GET/POST /api/v1/plants`, `GET/POST /api/v1/plots`,
 `GET/POST /api/v1/rules`.
 
+Form sengaja ringkas: tanaman cukup diberi **nama** (id dibuat otomatis oleh `plant_slug`,
+mis. "Padi Gambut" -> `padi-gambut`); aturan cukup **tanaman, risiko, ambang, tindakan, prioritas**
+(id aturan `R-<TANAMAN>-<RISIKO>-<n>` dibuat otomatis, fase/rasional/id ada di "Opsi lanjutan").
+Tombol "Ubah" di tabel aturan mengisi form; menyimpan dengan id yang sama menjadi versi baru.
+
+## Dijalankan lewat `soil_server` (aturan dipakai pipeline)
+
+```bash
+cargo run -p soil_server
+```
+
+Menjalankan demo pipeline lalu menyajikan dashboard yang sama di `http://127.0.0.1:3001`
+(ubah dengan `SOIL_M5_ADDR`). Server ini juga menyimulasikan sensor hidup (bacaan palsu baru tiap 5 detik; ubah dengan
+`SOIL_SIM_SECS`, isi `0` untuk mematikan). Menu pertama, "Tanaman & rekomendasi", dimuat ulang otomatis tiap
+10 detik dan menampilkan tiap petak M3 dengan nama
+tanamannya, skor risiko M4, dan rekomendasi M5 (API `GET /api/v1/recommendations` di `soil_server`; tidak
+tersedia di contoh `expert_dashboard`). Di sini dashboard memakai `App::rules` dan `App::catalog`, jadi
+aturan yang pakar isi ikut dibaca `App::assess_current`. M4 hanya tahu petak, bukan tanamannya:
+`App::plant_of_plot` mencari tanaman dari kolom `plant` petak di M3 (dinormalkan dengan
+`plant_slug`), lalu dari petak yang ditandai di dashboard M5. Fase tumbuh belum disimpan di mana
+pun, jadi tetap diberikan pemanggil.
+
 ## Status
 
 Mesin aturan dasar, basis pengetahuan pakar (katalog tanaman + aturan perlakuan bervesi), dan
-dashboard HTTP-nya sudah berjalan dengan penyimpanan in-memory. Belum ada: penyimpanan tahan
-restart (database) dan penyambungan ke `apps/soil_server`/dashboard M3 (saat ini dashboard M5
-berdiri sendiri di port terpisah). Baca TODO di kepala `src/lib.rs`, lalu ganti/kembangkan tanpa
+dashboard HTTP-nya sudah berjalan dengan penyimpanan in-memory. Dashboard M5 sudah tersambung ke
+`apps/soil_server` (lihat bagian di atas). Belum ada: penyimpanan tahan restart (database) dan
+penggabungan dengan dashboard M3 (keduanya masih berbeda port/proses). Baca TODO di kepala `src/lib.rs`, lalu ganti/kembangkan tanpa
 mengubah tanda tangan trait di `soil_contracts`.
 
 ## Aturan

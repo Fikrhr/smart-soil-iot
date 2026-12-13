@@ -3,16 +3,16 @@ use serde::Serialize;
 use soil_contracts::{
     ContractError, Parameter, PlotId, QualityFlag, Result, SoilReading, TrendDirection,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 // hitung nilai minimum, maksimum, dan rata-rata
 fn calc_stats(values: &[f32]) -> (f32, f32, f32) {
-    let (mut min, mut max, mut sum) = (values[0], values[0], 0.0_f32);
-    for &v in values {
-        min = min.min(v);
-        max = max.max(v);
-        sum += v;
-    }
+    let (min, max, sum) = values
+        .iter()
+        .copied()
+        .fold((values[0], values[0], 0.0_f32), |(lo, hi, acc), v| {
+            (lo.min(v), hi.max(v), acc + v)
+        });
     (min, max, sum / values.len() as f32)
 }
 
@@ -25,31 +25,35 @@ pub struct Bucket {
     pub mean: f32,
 }
 
+fn make_bucket(slot: i64, step: i64, values: Vec<f32>) -> Option<Bucket> {
+    let start = Utc.timestamp_opt(slot * step, 0).single()?;
+    let (min, max, mean) = calc_stats(&values);
+    Some(Bucket {
+        start,
+        count: values.len(),
+        min,
+        max,
+        mean,
+    })
+}
+
 // mengelompokkan data berdasarkan interval waktu
 pub fn bucketize(series: &[(DateTime<Utc>, f32)], interval_secs: i64) -> Vec<Bucket> {
     let step = interval_secs.max(1);
-    let mut groups: BTreeMap<i64, Vec<f32>> = BTreeMap::new();
-    for &(ts, value) in series {
-        if value.is_finite() {
+    let groups = series
+        .iter()
+        .copied()
+        .filter(|(_, value)| value.is_finite())
+        .fold(BTreeMap::<i64, Vec<f32>>::new(), |mut acc, (ts, value)| {
             let slot = ts.timestamp().div_euclid(step);
-            groups.entry(slot).or_default().push(value);
-        }
-    }
+            acc.entry(slot).or_default().push(value);
+            acc
+        });
 
-    let mut out = Vec::new();
-    for (slot, values) in groups {
-        if let Some(start) = Utc.timestamp_opt(slot * step, 0).single() {
-            let (min, max, mean) = calc_stats(&values);
-            out.push(Bucket {
-                start,
-                count: values.len(),
-                min,
-                max,
-                mean,
-            });
-        }
-    }
-    out
+    groups
+        .into_iter()
+        .filter_map(|(slot, values)| make_bucket(slot, step, values))
+        .collect()
 }
 
 pub fn auto_interval_secs(span_secs: i64) -> i64 {
@@ -59,13 +63,12 @@ pub fn auto_interval_secs(span_secs: i64) -> i64 {
 // rata-rata bergerak untuk memperhalus grafik
 pub fn moving_average(values: &[f32], window: usize) -> Vec<f32> {
     let w = window.max(1);
-    let mut out = Vec::with_capacity(values.len());
-    for i in 0..values.len() {
-        let slice = &values[(i + 1).saturating_sub(w)..=i];
-        let sum: f32 = slice.iter().sum();
-        out.push(sum / slice.len() as f32);
-    }
-    out
+    (0..values.len())
+        .map(|i| {
+            let slice = &values[(i + 1).saturating_sub(w)..=i];
+            slice.iter().sum::<f32>() / slice.len() as f32
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -89,10 +92,7 @@ pub fn period_change(buckets: &[Bucket]) -> Option<Change> {
     } else {
         TrendDirection::Falling
     };
-    let mut percent = None;
-    if first.abs() > 1e-6 {
-        percent = Some(delta / first.abs() * 100.0);
-    }
+    let percent = (first.abs() > 1e-6).then(|| delta / first.abs() * 100.0);
     Some(Change {
         first,
         last,
@@ -137,29 +137,24 @@ pub fn sensor_health(readings: &[SoilReading], now: DateTime<Utc>, expected_secs
     }
 
     let expected = expected_secs.max(1);
-    let mut stamps = Vec::with_capacity(readings.len());
-    let (mut unusable_count, mut suspect_count) = (0_usize, 0_usize);
-    for r in readings {
-        stamps.push(r.ts);
-        if !r.is_usable() {
-            unusable_count += 1;
-        }
-        if r.quality == QualityFlag::Suspect {
-            suspect_count += 1;
-        }
-    }
-    stamps.sort();
+    let stamps: Vec<DateTime<Utc>> = readings
+        .iter()
+        .map(|r| r.ts)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
 
-    let mut gap_count = 0_usize;
-    let mut prev = stamps[0];
-    for &ts in &stamps[1..] {
-        if (ts - prev).num_seconds() > 3 * expected {
-            gap_count += 1;
-        }
-        prev = ts;
-    }
+    let unusable_count = readings.iter().filter(|r| !r.is_usable()).count();
+    let suspect_count = readings
+        .iter()
+        .filter(|r| r.quality == QualityFlag::Suspect)
+        .count();
+    let gap_count = stamps
+        .windows(2)
+        .filter(|pair| (pair[1] - pair[0]).num_seconds() > 3 * expected)
+        .count();
 
-    let last = stamps[stamps.len() - 1];
+    let last = *stamps.last().expect("readings tidak kosong");
     let n = readings.len() as f32;
     let (unusable, suspect) = (unusable_count as f32 / n, suspect_count as f32 / n);
     let age = (now - last).num_seconds();
@@ -200,23 +195,19 @@ pub fn summarize(
     readings: &[SoilReading],
     parameter: Parameter,
 ) -> Option<ParamSummary> {
-    let mut values = Vec::new();
-    for r in readings {
-        let v = r.value(parameter);
-        if r.is_usable() && v.is_finite() {
-            values.push(v);
-        }
-    }
+    let values: Vec<f32> = readings
+        .iter()
+        .filter(|r| r.is_usable())
+        .map(|r| r.value(parameter))
+        .filter(|v| v.is_finite())
+        .collect();
     if values.is_empty() {
         return None;
     }
 
     let (min, max, mean) = calc_stats(&values);
-    let mut sum_sq = 0.0_f32;
-    for &v in &values {
-        sum_sq += (v - mean).powi(2);
-    }
-    let std_dev = (sum_sq / values.len() as f32).sqrt();
+    let variance = values.iter().map(|&v| (v - mean).powi(2)).sum::<f32>() / values.len() as f32;
+    let std_dev = variance.sqrt();
     Some(ParamSummary {
         plot_id,
         parameter,
@@ -242,14 +233,15 @@ pub fn validate_reading(r: &SoilReading) -> Result<()> {
         ("pH", r.ph, 0.0, 14.0),
         ("EC", r.ec_ms_cm, 0.0, 50.0),
     ];
-    for (name, value, lo, hi) in checks {
+    checks.iter().try_for_each(|&(name, value, lo, hi)| {
         if !value.is_finite() || value < lo || value > hi {
-            return Err(ContractError::Validation(format!(
+            Err(ContractError::Validation(format!(
                 "{name} di luar rentang {lo}..{hi}: {value}"
-            )));
+            )))
+        } else {
+            Ok(())
         }
-    }
-    Ok(())
+    })
 }
 
 const MAX_CLOCK_SKEW_SECS: i64 = 300;
@@ -257,12 +249,10 @@ const MAX_CLOCK_SKEW_SECS: i64 = 300;
 // memeriksa nilai harus angka normal (bukan NaN) dan waktu tidak di masa depan
 pub fn validate_integrity(r: &SoilReading, now: DateTime<Utc>) -> Result<()> {
     let values = [r.moisture_pct, r.temperature_c, r.npk_pct, r.ph, r.ec_ms_cm];
-    for v in values {
-        if !v.is_finite() {
-            return Err(ContractError::Validation(
-                "nilai sensor NaN atau tak hingga".into(),
-            ));
-        }
+    if values.iter().any(|v| !v.is_finite()) {
+        return Err(ContractError::Validation(
+            "nilai sensor NaN atau tak hingga".into(),
+        ));
     }
     if (r.ts - now).num_seconds() > MAX_CLOCK_SKEW_SECS {
         return Err(ContractError::Validation(

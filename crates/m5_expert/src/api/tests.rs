@@ -166,3 +166,89 @@ async fn upsert_rule_via_api_increments_version() {
     assert_eq!(list.as_array().unwrap().len(), 1);
     assert_eq!(list[0]["version"], "v2");
 }
+
+#[tokio::test]
+async fn add_plant_without_id_derives_slug_from_name() {
+    let addr = spawn(test_router()).await;
+
+    let (status, plant) = call(
+        addr,
+        "POST",
+        "/api/v1/plants",
+        r#"{"display_name":"Padi Gambut"}"#,
+    )
+    .await;
+    assert_eq!(status, 201);
+    assert_eq!(plant["plant_id"], "padi-gambut");
+    assert_eq!(plant["display_name"], "Padi Gambut");
+    assert!(plant["notes"].is_null());
+
+    // Id yang diketik manual ikut dinormalkan agar cocok dengan kunci aturan.
+    let (status, plant) = call(
+        addr,
+        "POST",
+        "/api/v1/plants",
+        r#"{"plant_id":"Jagung Manis","display_name":"Jagung"}"#,
+    )
+    .await;
+    assert_eq!(status, 201);
+    assert_eq!(plant["plant_id"], "jagung-manis");
+}
+
+#[tokio::test]
+async fn add_plant_rejects_blank_name() {
+    let addr = spawn(test_router()).await;
+    let (status, body) = call(addr, "POST", "/api/v1/plants", r#"{"display_name":"   "}"#).await;
+    assert_eq!(status, 400);
+    assert!(body["error"].as_str().unwrap().contains("nama tanaman"));
+}
+
+#[tokio::test]
+async fn rule_without_id_gets_unique_generated_ids_and_optional_rationale() {
+    let addr = spawn(test_router()).await;
+    call(
+        addr,
+        "POST",
+        "/api/v1/plants",
+        r#"{"display_name":"Nanas"}"#,
+    )
+    .await;
+
+    let rule = r#"{
+        "plant_id":"nanas",
+        "risk_kind":"dryness",
+        "min_level":"high",
+        "action":"Siram nanas 2x sehari",
+        "priority":"urgent"
+    }"#;
+
+    let (status, first) = call(addr, "POST", "/api/v1/rules", rule).await;
+    assert_eq!(status, 201);
+    assert_eq!(first["rule_id"], "R-NANAS-DRY-1");
+    assert_eq!(first["version"], "v1");
+    assert_eq!(first["rationale"], "");
+
+    // Aturan baru dengan jenis risiko yang sama tidak boleh menimpa yang pertama.
+    let (status, second) = call(addr, "POST", "/api/v1/rules", rule).await;
+    assert_eq!(status, 201);
+    assert_eq!(second["rule_id"], "R-NANAS-DRY-2");
+    assert_eq!(second["version"], "v1");
+
+    let (_, list) = call(addr, "GET", "/api/v1/rules?plant_id=nanas", "").await;
+    assert_eq!(list.as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn rule_for_unregistered_plant_is_rejected() {
+    let addr = spawn(test_router()).await;
+    let (status, body) = call(
+        addr,
+        "POST",
+        "/api/v1/rules",
+        r#"{"plant_id":"jagung","risk_kind":"dryness","min_level":"high",
+            "action":"Siram","priority":"normal"}"#,
+    )
+    .await;
+    assert_eq!(status, 404);
+    assert!(body["error"].as_str().unwrap().contains("belum terdaftar"));
+}

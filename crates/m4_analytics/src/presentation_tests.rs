@@ -199,6 +199,14 @@ fn probe_inputs() -> (ReadingWindow, AnalysisResult, Prescription) {
             target_ph: 4.5,
             rationale: "ALASAN-AMELIORASI-UJI".into(),
         }),
+        confidence: c,
+        provenance: Provenance {
+            source: "uji.sumber".into(),
+            version: "9.9.9".into(),
+            method: "metode-dss-uji".into(),
+            inputs: vec![],
+            generated_at: w.to,
+        },
     };
     (w, analysis, prescription)
 }

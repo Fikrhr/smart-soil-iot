@@ -113,8 +113,6 @@ fn plots_are_listed_by_name() {
     for name in ["Petak B", "Petak A"] {
         let meta = PlotMeta::from_new(NewPlot {
             name: name.into(),
-            latitude: None,
-            longitude: None,
             area_ha: None,
             plant: None,
         })

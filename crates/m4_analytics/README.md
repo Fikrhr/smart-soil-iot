@@ -1,23 +1,66 @@
 # m4_analytics
 
-**M4 - Analitik tanah dan decision support (tanpa deep learning)**. Milik kelompok 4.
+**M4 - Soil Analytics & Decision Support (tanpa deep learning)**. Milik Kelompok 4.
 
-Trait yang diimplementasikan: `Analyzer (sebagai Plugin)`
+Seluruh logika analitik dibangun dengan pendekatan **komputasi fungsional murni** (deterministik, tanpa efek samping, tanpa mutasi input) dan terintegrasi ke *host* melalui trait `Analyzer` (sebagai `Plugin`) dari `soil_contracts`.
 
-## Status
+---
 
-Implementasi awal sudah ada di `src/lib.rs` agar pipeline end-to-end berjalan. Baca TODO di
-kepala file tersebut, lalu ganti/kembangkan tanpa mengubah tanda tangan trait di `soil_contracts`.
+## Daftar Fitur Utama (*Feature List*)
 
-## Aturan
+1. **Klasifikasi Kondisi Tanah (*Soil-Condition Classification*)**
+   - **Indeks Kualitas Tanah (SQI, `src/analytics/sqi.rs`)**: menghitung sub-skor kelembapan, pH, dan EC (`0–100`) serta skor komposit berbobot ke dalam 4 kelas mutu (`Excellent`, `Good`, `Moderate`, `Critical`).
+   - **Evaluasi Skor Risiko (`src/analytics/anomaly.rs`)**: normalisasi risiko `Waterlogging`, `Dryness`, `PhShift`, dan `EcAnomaly` (`0.0–1.0`) beserta kategori tingkat keparahan (`Low`, `Medium`, `High`, `Critical`).
+   - **Deteksi Anomali Agroekologi (`src/analytics/anomaly.rs`)**: deteksi genangan berkepanjangan (*waterlogging*), perubahan pH mendadak (turun *acid shock* & naik *alkaline shock*), dan stres salinitas berturut-turut (*salinity stress*).
+
+2. **Analisis & Prediksi Tren + Prakiraan Masa Depan (*Trend Prediction & Multi-Horizon Forecasting*)**
+   - **Statistik & Pemulusan (`src/analytics/statistics.rs`)**: *mean*, *variance*, *standard deviation*, *Simple Moving Average* (SMA), dan *Exponential Moving Average* (EMA).
+   - **Regresi Tren Multi-Parameter (`src/analytics/trends.rs`)**: regresi linear OLS (`slope_per_hour`, `drying_rate_regression`) serta klasifikasi arah tren (`Rising`, `Falling`, `Stable`) per parameter (`Moisture`, `Ph`, `Ec`, `Temperature`, `Npk`).
+   - **Prakiraan Kondisi Tanah Multi-Horizon (`src/analytics/forecast.rs`)**: proyeksi kondisi tanah ke depan (`+3`, `+6`, `+12`, `+24` jam) mencakup nilai prediksi + pita ketidakpastian, prediksi SQI & risiko masa depan, peluruhan *confidence* (*confidence decay*), serta estimasi waktu menuju ambang kritis (*Time-to-Threshold / ETA*).
+
+3. **Rekomendasi Irigasi & Pembenahan Tanah (*Irrigation & Soil Amendment DSS*)**
+   - **Rekomendasi Irigasi (`src/decision/irrigation.rs`)**: menghitung defisit air zona perakaran (`L/m²`) dan durasi penyiraman yang disarankan (menit) berdasarkan kelembapan aktual, target kapasitas lapang, kedalaman akar, dan debit emitter.
+   - **Rekomendasi Pembenahan Tanah / Ameliorasi (`src/decision/amendment.rs`)**: menghitung dosis kapur dolomit (`g/m²`) untuk tanah terlalu masam atau belerang elemental (`g/m²`) untuk tanah terlalu basa sesuai tekstur tanah (`Sandy`, `Loamy`, `Clayey`).
+   - **Orkestrasi Pipeline & Presentasi (`src/pipeline.rs`, `src/decision/mod.rs`, `src/presentation.rs`)**: menggabungkan analitik menjadi `AnalysisResult` dan `Prescription` siap pakai.
+
+---
+
+## Integrasi & Sinkronisasi Lintas Modul (M3, M5, & Orchestrator)
+
+Sesuai spesifikasi `pbl-fp-2026` dan `docs/architecture.md`, `m4_analytics` berinteraksi melalui `soil_contracts` dengan **Modul 3** (*Soil Data Platform & Web Dashboard*), **Modul 5** (*Plant-Specific Expert System*, `RuleEvaluator`), dan **Orchestrator** (`apps/soil_server` / aktuasi) pada kontrak data berikut:
+
+| Kontrak Data | Asal | Peran & Kebutuhan Sinkronisasi |
+|---|---|---|
+| `ReadingWindow` | `soil_contracts` | Masukan utama untuk `ThresholdAnalyzer::analyze`, `decision::prescribe`, dan `analytics::forecast::forecast_soil`. M3 / *host* memastikan `plot_id`, rentang `from..to`, dan deret parameter (`Moisture`, `Ph`, `Ec`, `Temperature`, `Npk`) terisi dalam satuan baku (`%`, pH `0–14`, `mS/cm`, `°C`, `%`). |
+| `AnalysisResult` | `soil_contracts` | Keluaran utama trait `Analyzer::analyze` (berisi `risks`, `anomalies`, `trends`, `sample_count`, dan `provenance.inputs` yang memuat ringkasan rata-rata, SQI, serta prakiraan 12 jam). Dipakai **Modul 5** untuk evaluasi aturan pakar spesifik tanaman dan **Modul 3** untuk tampilan analitik & peringatan dini. |
+| `Prescription` | `m4_analytics::decision` | Keluaran `decision::prescribe(&window, &DecisionConfig)` berisi `Option<IrrigationRecommendation>` (volume `L/m²` & durasi menit), `Option<AmendmentAction>` (dosis kapur/belerang `g/m²`), serta `confidence` & `provenance` deterministik. Perlu disepakati apakah diekspos ke `soil_contracts` bila **Orchestrator** / **Modul 5** ingin mengonsumsinya langsung. |
+| `SoilForecastReport` | `m4_analytics::analytics::forecast` | Keluaran `forecast_soil` / `forecast_soil_with` berisi prakiraan per horizon (`+3j/+6j/+12j/+24j`) dan `threshold_etas` (perkiraan jam menuju ambang kering/genangan). Perlu sinkronisasi skema serialisasi bila **Modul 3** menampilkan kartu prakiraan multi-horizon di dashboard. |
+
+> **Catatan Konfigurasi Tanah:** `RiskConfig`, `SqiConfig`, dan `ForecastConfig` menggunakan baseline **lahan gambut** (`pH 3.5–5.5`, kelembapan ideal `45–75%`), sedangkan `AmendmentConfig::default()` mempertahankan contoh **tanah mineral lempung** (`pH 6.0–6.8`). Untuk profil ameliorasi lahan gambut yang selaras, gunakan `AmendmentConfig::peatland()` (`pH 3.5–5.5`) atau `AmendmentConfig::for_texture(...)`.
+
+---
+
+## Referensi Ilmiah Utama
+
+- **Agus, F. & Subiksa, I. G. M. (2008).** *Lahan Gambut: Potensi untuk Pertanian dan Aspek Lingkungan*. Balittanah & ICRAF, Bogor. (Baseline pH gambut 3.5–5.5, rentang kelembapan 45–75%, pencegahan genangan & kekeringan ireversibel).
+- **Allen, R. G., Pereira, L. S., Raes, D., & Smith, M. (1998).** *Crop Evapotranspiration*, FAO Irrigation and Drainage Paper No. 56. (Neraca air zona perakaran, konversi `1 mm = 1 L/m²`, kedalaman akar efektif).
+- **Ayers, R. S. & Westcot, D. W. (1985).** *Water Quality for Agriculture*, FAO Irrigation and Drainage Paper No. 29 (Rev. 1). (Ambang salinitas EC `1.0 / 2.0 / 3.0 mS/cm`).
+- **Andrews, S. S., Karlen, D. L., & Cambardella, C. A. (2004).** *The Soil Management Assessment Framework (SMAF)*, SSSAJ 68(6), 1945–1962; **Karlen et al. (2003)**, *Geoderma* 114. (Fungsi sub-skor 0–100 dan SQI berbobot).
+- **Brady, N. C. & Weil, R. R. (2016).** *The Nature and Properties of Soils* (15th ed.); **Havlin et al. (2014).** *Soil Fertility and Fertilizers* (8th ed.). (Skala logaritmik pH, kapasitas sangga tekstur tanah, dosis kapur dolomit & belerang elemental).
+- **Hyndman, R. J. & Athanasopoulos, G. (2021).** *Forecasting: Principles and Practice* (3rd ed.). (Regresi tren OLS, EMA, dan pelebaran margin ketidakpastian proporsional `√h`).
+
+---
+
+## Aturan Pengembangan
 
 - Hanya bergantung pada `soil_contracts` (jangan import crate modul lain).
 - Tiap fitur harus punya tes dan dicatat di `docs/verification-matrix.md`.
-- Perubahan kontrak: ajukan PR ke `crates/soil_contracts`, review oleh lead.
+- Perubahan kontrak lintas modul: ajukan PR ke `crates/soil_contracts`, review oleh lead.
 - Rencana modul: `docs/modules/`.
 
-## Menjalankan tes
+## Menjalankan Tes & Linter
 
 ```bash
 cargo test -p m4_analytics
+cargo clippy -p m4_analytics --all-targets
 ```

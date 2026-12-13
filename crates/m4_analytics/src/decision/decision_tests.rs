@@ -81,3 +81,45 @@ fn empty_usable_data_is_an_error() {
         Err(SoilError::EmptyDataset)
     );
 }
+
+#[test]
+fn prescription_includes_confidence_and_deterministic_provenance() {
+    let w = window(&[
+        (50.0, 5.0, QualityFlag::Good),
+        (38.0, 5.0, QualityFlag::Good),
+        (36.0, 5.0, QualityFlag::Good),
+    ]);
+    let cfg = DecisionConfig::default();
+    let first = prescribe(&w, &cfg).unwrap();
+    let second = prescribe(&w, &cfg).unwrap();
+
+    assert_eq!(first, second);
+    assert!((first.confidence.value() - 0.1).abs() < 1e-6);
+    assert_eq!(first.provenance.source, crate::ID);
+    assert_eq!(first.provenance.version, crate::VERSION);
+    assert_eq!(first.provenance.method, "functional_dss_m4");
+    assert_eq!(first.provenance.generated_at, w.to);
+    assert!(first.provenance.inputs.iter().any(|s| s == "samples=3"));
+}
+
+#[test]
+fn suspect_readings_lower_prescription_confidence() {
+    let good = window(&[
+        (50.0, 5.0, QualityFlag::Good),
+        (38.0, 5.0, QualityFlag::Good),
+        (36.0, 5.0, QualityFlag::Good),
+        (35.0, 5.0, QualityFlag::Good),
+    ]);
+    let suspect = window(&[
+        (50.0, 5.0, QualityFlag::Suspect),
+        (38.0, 5.0, QualityFlag::Suspect),
+        (36.0, 5.0, QualityFlag::Suspect),
+        (35.0, 5.0, QualityFlag::Suspect),
+    ]);
+
+    let p_good = prescribe(&good, &DecisionConfig::default()).unwrap();
+    let p_suspect = prescribe(&suspect, &DecisionConfig::default()).unwrap();
+
+    assert!(p_suspect.confidence.value() < p_good.confidence.value());
+    assert!((p_suspect.confidence.value() - (2.0 / 30.0)).abs() < 1e-6);
+}

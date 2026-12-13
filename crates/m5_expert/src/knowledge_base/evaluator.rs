@@ -42,15 +42,23 @@ fn recommendation_from_rule(
 ) -> Recommendation {
     let level = level_of(analysis, rule.condition.risk_kind);
 
+    let mut condition_line = format!(
+        "{}: risiko {:?} berstatus {:?} (ambang {:?})",
+        rule.rule_id, rule.condition.risk_kind, level, rule.condition.min_level
+    );
+    let rationale = rule.rationale.trim();
+    if rationale.is_empty() {
+        condition_line.push('.');
+    } else {
+        condition_line.push_str(&format!(" -> {rationale}"));
+    }
+
     let explanation = vec![
         format!(
             "Tanaman {plant}, fase {stage:?}; aturan pakar {} ({}) menyala.",
             rule.rule_id, rule.version
         ),
-        format!(
-            "{}: risiko {:?} berstatus {:?} (ambang {:?}) -> {}",
-            rule.rule_id, rule.condition.risk_kind, level, rule.condition.min_level, rule.rationale
-        ),
+        condition_line,
     ];
 
     Recommendation {
@@ -112,7 +120,7 @@ impl RuleEvaluator for KnowledgeBaseRuleEvaluator {
             requires_contracts_major: 0,
         }
     }
-
+    //
     async fn evaluate(
         &self,
         plant: &PlantId,
@@ -219,6 +227,27 @@ mod tests {
         assert_eq!(rec.action, "Siram nanas 2x sehari selama fase berbunga");
         assert_eq!(rec.fired_rules[0].rule_id, "R-NANAS-DRY");
         assert_eq!(rec.fired_rules[0].rule_version, "v1");
+    }
+
+    #[tokio::test]
+    async fn empty_rationale_does_not_leave_dangling_arrow_in_explanation() {
+        let repo = Arc::new(InMemoryRuleRepository::new());
+        let mut r = rule("R-NANAS-DRY", "nanas", None, "Siram nanas pagi hari");
+        r.rationale = "  ".into();
+        repo.upsert_rule(r).await.unwrap();
+
+        let rec = KnowledgeBaseRuleEvaluator::new(repo)
+            .evaluate(
+                &PlantId::new("nanas"),
+                GrowthStage::Vegetative,
+                &analysis(RiskLevel::Low, RiskLevel::Critical),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(rec.fired_rules[0].rule_id, "R-NANAS-DRY");
+        assert!(rec.explanation.iter().all(|line| !line.contains("->")));
+        assert!(rec.explanation[1].ends_with('.'));
     }
 
     #[tokio::test]

@@ -23,7 +23,18 @@ pub struct IrrigationConfig {
 }
 
 impl Default for IrrigationConfig {
-    /// Nilai contoh dari dokumen spesifikasi M4 (target 70%, akar 25 cm, emitter 25 L/jam/m²).
+    /// Nilai bawaan dari dokumen spesifikasi M4 (target 70%, akar 25 cm, emitter 25 L/jam/m²).
+    ///
+    /// Referensi agronomi:
+    /// - `target_moisture_pct: 70.0`: kapasitas lapang (*field capacity*) operasional untuk
+    ///   media/lahan gambut–organik yang memiliki porositas tinggi (Agus & Subiksa, 2008,
+    ///   Balittanah & ICRAF; tetap berada di dalam pita ideal 45–75% VWC).
+    /// - `root_depth_cm: 25.0`: kedalaman zona perakaran efektif tipikal tanaman hortikultura/
+    ///   sayuran dangkal (~20–30 cm; Allen et al., 1998, FAO Irrigation and Drainage Paper No. 56,
+    ///   Tabel 22).
+    /// - `emitter_flow_lph_per_m2: 25.0`: laju aplikasi irigasi mikro/sprinkler-drip petak
+    ///   (25 L/jam/m² = 25 mm/jam; FAO Irrigation and Drainage Paper No. 56 & spesifikasi
+    ///   aktuator M4, dapat diubah per konfigurasi petak).
     fn default() -> Self {
         Self {
             target_moisture_pct: 70.0,
@@ -42,6 +53,12 @@ pub struct IrrigationRecommendation {
 }
 
 /// Defisit air (L/m²) menuju kelembapan target. Bernilai 0 jika tanah sudah cukup basah.
+///
+/// Referensi rumus (Allen et al., 1998, *Crop Evapotranspiration*, FAO Irrigation and
+/// Drainage Paper No. 56 — persamaan neraca air zona perakaran):
+/// - `D (mm) = ((θ_target − θ_aktual) / 100) × Z_r (mm)`, dengan `Z_r (mm) = root_depth_cm × 10`.
+/// - Karena tinggi air `1 mm` di atas luas `1 m²` tepat sama dengan volume `1 liter`
+///   (`0.001 m × 1 m² = 0.001 m³ = 1 L`), nilai `D (mm)` langsung setara dengan `L/m²`.
 pub fn calculate_water_deficit(
     current_moisture_pct: f32,
     target_moisture_pct: f32,
@@ -52,6 +69,15 @@ pub fn calculate_water_deficit(
     deficit_pct * (root_depth_cm * 10.0) / 100.0
 }
 
+/// Validasi batas fisik sensor dan asumsi konfigurasi irigasi.
+///
+/// Asumsi & dasar validasi:
+/// - `current_moisture_pct ∈ [0, 100]%`: batas fisik persentase kadar air volumetrik (VWC).
+/// - `target_moisture_pct ∈ (0, 100]%`: target penyiraman harus `> 0%` (target 0% tidak
+///   bermakna secara agronomis karena tidak mungkin menyiram menuju tanah kering mutlak)
+///   dan `<= 100%` (batas jenuh fisik).
+/// - `root_depth_cm > 0` dan `emitter_flow_lph_per_m2 > 0`: mencegah pembagian nol dan
+///   volume negatif saat menghitung durasi irigasi.
 fn validate(current_moisture_pct: f32, cfg: &IrrigationConfig) -> Result<()> {
     if !current_moisture_pct.is_finite() || !(0.0..=100.0).contains(&current_moisture_pct) {
         return Err(SoilError::InvalidPhysicalRange(format!(
@@ -80,7 +106,14 @@ fn validate(current_moisture_pct: f32, cfg: &IrrigationConfig) -> Result<()> {
     Ok(())
 }
 
-/// Hitung rekomendasi irigasi.
+/// Hitung rekomendasi irigasi (volume air dalam `L/m²` dan durasi penyiraman dalam menit).
+///
+/// Referensi rumus (FAO Irrigation and Drainage Paper No. 56; Phocaides, 2007, *Handbook on
+/// Pressurized Irrigation Techniques*, FAO):
+/// - Volume air (`L/m²`): `V = calculate_water_deficit(current, target, root_depth_cm)`.
+/// - Durasi penyiraman (menit): `t = (V / Q) × 60`, dengan `Q` adalah laju aplikasi emitter
+///   (`L/jam/m²`), lalu dibulatkan ke atas (`ceil`, minimal 1 menit) agar defisit air
+///   terpenuhi penuh dan sesuai resolusi timer pompa/katup irigasi.
 ///
 /// * `Ok(None)`  : kelembapan sudah mencapai target, tidak perlu menyiram.
 /// * `Ok(Some)`  : volume (L/m²) dan durasi (menit, dibulatkan ke atas).

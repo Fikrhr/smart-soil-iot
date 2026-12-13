@@ -1,5 +1,5 @@
 //! Server dashboard pakar M5 dengan beberapa data contoh, agar dashboard bisa
-//! dilihat tanpa menunggu M1-M4. Jalankan: `cargo run -p m5_expert --example demo_server`.
+//! dilihat tanpa menunggu M1-M4. Jalankan: `cargo run -p m5_expert --example expert_dashboard`.
 
 use std::sync::Arc;
 
@@ -11,7 +11,7 @@ use soil_contracts::{
     GrowthStage, PlantCatalog, PlantId, PlantProfile, PlotId, Priority, RiskKind, RiskLevel,
     RuleCondition, RuleRepository, TreatmentRule, UserId,
 };
-
+//async dan koneksi dan database
 async fn seed(catalog: &InMemoryPlantCatalog, rules: &InMemoryRuleRepository) {
     let nanas = PlantId::new("nanas");
     let padi = PlantId::new("padi-gambut");

@@ -1,745 +1,1987 @@
-const API_BASE = "";
-const SLOTS = 24;
+/*
+ * Smart Soil IoT - Entry point dashboard Vue 3 (Imperative Shell).
+ * Konstanta, fungsi murni, API, grafik, dan Sistem Pakar dipisahkan di ./js/*.
+ */
 
-const PARAM = {
-  moisture:    { label: "Kelembapan Tanah", unit: "%",     dec: 1, field: "moisture_pct",  color: "#16a34a", lowWarn: 55,   lowBad: 40,   highWarn: 80, highBad: 90 },
-  temperature: { label: "Suhu Tanah",       unit: "°C",    dec: 1, field: "temperature_c", color: "#e07b18", lowWarn: null, lowBad: null, highWarn: 31, highBad: 35 },
-  npk:         { label: "NPK Tanah",        unit: "%",     dec: 1, field: "npk_pct",       color: "#0d9488", lowWarn: 35,   lowBad: null, highWarn: 75, highBad: null },
-  ph:          { label: "pH Tanah",         unit: "",      dec: 2, field: "ph",            color: "#7c5836", lowWarn: null, lowBad: null, highWarn: 5,  highBad: 6 },
-  ec:          { label: "EC Tanah",         unit: "mS/cm", dec: 2, field: "ec_ms_cm",      color: "#2563eb", lowWarn: null, lowBad: null, highWarn: 1.5, highBad: 3 },
-};
-const PARAM_KEYS = Object.keys(PARAM);
+import {
+  ALERT_PRESETS,
+  ALERT_RANGE_DAYS,
+  DEFAULT_RANGE_HOURS,
+  DEV_COLORS,
+  EMPTY_HEALTH,
+  LIVE_INTERVAL_MS,
+  LIVE_KEY,
+  M4_PARAM,
+  M4_PARAM_ORDER,
+  MAX_RANGE_DAYS,
+  MAX_RANGE_MS,
+  PARAM,
+  PARAM_KEYS,
+  RANGE_PRESETS,
+  SUSPECT_LIMIT,
+  TAB_GROUPS,
+  TABS,
+  THEME_KEY,
+  TREND_TXT,
+  UNUSABLE_LIMIT,
+} from "./js/constants.js";
 
-const LEVEL_TXT = ["Aman", "Waspada", "Bahaya"];
-const LEVEL_CLS = ["ok", "warn", "bad"];
-const LEVEL_COL = ["#16a34a", "#d97706", "#dc2626"];
-const DEV_COLORS = ["#e07b18", "#2563eb", "#16a34a", "#7c5836", "#9333ea", "#0d9488"];
+import {
+  alertLevelMeta,
+  axisLabel,
+  clampPct,
+  classifyLevel,
+  classifyM4Cell,
+  computePresetWindow,
+  describeTrend,
+  directionArrowText,
+  formatArea,
+  formatClockWita,
+  formatCoord,
+  formatDateTime,
+  formatInterval,
+  formatNumber,
+  formatParamRange,
+  formatPlantLabel,
+  formatSigned,
+  formatValue,
+  healthBand,
+  healthReasonText,
+  isNum,
+  localizeAlertMessage,
+  localizeExpertText,
+  localizeText,
+  m4RiskSeverityClass,
+  npkMeta,
+  parseInputDate,
+  parseKvInputs,
+  parseTabFromHash,
+  qualityMeta,
+  scoreColor,
+  shortId,
+  statusMeta,
+  thresholdText,
+  timeAgo,
+  toInputValue,
+} from "./js/pure.js";
 
-const STATUS = {
-  online:  { cls: "ok",   text: "Online" },
-  stale:   { cls: "warn", text: "Tertunda" },
-  offline: { cls: "bad",  text: "Offline" },
-  no_data: { cls: "none", text: "Belum ada data" },
-};
+import {
+  fetchJson,
+  initPreferences,
+  postJson,
+  readStoredSession,
+  saveStoredSession,
+} from "./js/api.js";
 
-const QUALITY_LABEL = {
-  good:        { cls: "ok",   text: "Valid (Good)" },
-  suspect:     { cls: "warn", text: "Mencurigakan (Suspect)" },
-  bad:         { cls: "bad",  text: "Rusak (Bad)" },
-  calibrating: { cls: "info", text: "Kalibrasi" },
-};
+import {
+  createCompareChart,
+  createHistoryChart,
+  renderForecastFanChart,
+} from "./js/charts.js";
+import { createExpertData, expertComputed, expertMethods } from "./js/expert.js";
+import { createPluginsData, pluginsMethods } from "./js/plugins.js";
 
-const NPK_CAT = {
-  too_little: { cls: "warn", text: "NPK Kurang" },
-  ideal:      { cls: "ok",   text: "NPK Ideal" },
-  too_much:   { cls: "bad",  text: "NPK Berlebih" },
-};
+const prefs = initPreferences();
 
-const ALERT_NAME = ["Info", "Waspada", "Bahaya"];
-const ALERT_LEVEL = { info: 0, warning: 1, critical: 2 };
-const TREND_TXT = { rising: "Naik", falling: "Turun", stable: "Stabil" };
-
-const $ = (id) => document.getElementById(id);
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const has = (v) => v !== null && v !== undefined && !Number.isNaN(v);
-const tag = (cls, text) => `<span class="tag ${cls}">${esc(text)}</span>`;
-const fmt = (k, v) => (has(v) ? Number(v).toFixed(PARAM[k].dec).replace(".", ",") + (PARAM[k].unit ? " " + PARAM[k].unit : "") : "-");
-const shortId = (id) => String(id || "").slice(0, 8);
-
-function levelOf(k, v, reading) {
-  if (k === "npk" && reading && reading.npk_category) {
-    if (reading.npk_category === "ideal") return 0;
-    if (reading.npk_category === "too_little") return 1;
-    return 2;
-  }
-  const c = PARAM[k];
-  if ((c.highBad != null && v > c.highBad) || (c.lowBad != null && v < c.lowBad)) return 2;
-  if ((c.highWarn != null && v > c.highWarn) || (c.lowWarn != null && v < c.lowWarn)) return 1;
-  return 0;
-}
-
-const lalu = (iso) => {
-  if (!iso) return "belum pernah";
-  const m = Math.max(0, Math.round((Date.now() - new Date(iso)) / 60000));
-  if (m < 1) return "baru saja";
-  if (m < 60) return m + " menit lalu";
-  if (m < 48 * 60) return Math.round(m / 60) + " jam lalu";
-  return Math.round(m / 1440) + " hari lalu";
-};
-const waktu = (iso) => new Date(iso).toLocaleString("id-ID", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
-const kunciAlert = (a) => a.ts + "|" + a.plot_id + "|" + a.message;
-
-function toLocalInput(d) {
-  const p = (n) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
-}
-
-const nowMs = Date.now();
-const state = {
-  view: "devices",
-  pill: "all",
-  alertMinLevel: 0,
-  selectedDevice: null,
-  detailParam: "moisture",
-  fromMs: nowMs - 24 * 3600 * 1000,
-  toMs: nowMs,
-  cmpMode: "device",
-  cmpParam: "moisture",
-  cmpFromMs: nowMs - 24 * 3600 * 1000,
-  cmpToMs: nowMs,
-  cmpHours: 24,
-  overview: null,
-  devices: [],
-  deviceLatest: {},
-  deviceHealth: {},
-  detailSeries: null,
-  compareSeries: {},
-  compareStats: {},
-  done: new Set(),
-};
-
-async function fetchJson(url, allow404 = false) {
-  const r = await fetch(`${API_BASE}${url}`);
-  if (allow404 && r.status === 404) return null;
-  if (!r.ok) {
-    let msg = `Gagal memuat data (kode ${r.status})`;
-    try {
-      const err = await r.json();
-      if (err && err.error) msg = err.error;
-    } catch (_) {}
-    throw new Error(msg);
-  }
-  return r.json();
-}
-
-function tampilkanBanner(teks, galat) {
-  const b = $("banner");
-  b.hidden = !teks;
-  b.className = "banner" + (galat ? " err" : "");
-  b.textContent = teks || "";
-}
-
-function plotMap() {
-  const m = {};
-  (state.overview ? state.overview.plots : []).forEach((p) => (m[p.plot.plot_id] = p.plot));
-  return m;
-}
-
-function devicesByPlot() {
-  const m = {};
-  state.devices.forEach((d) => {
-    if (!d.plot_id) return;
-    if (!m[d.plot_id]) m[d.plot_id] = [];
-    m[d.plot_id].push(d);
-  });
-  return m;
-}
-
-function deviceColor(id) {
-  const idx = state.devices.findIndex((d) => d.device_id === id);
-  return DEV_COLORS[(idx >= 0 ? idx : 0) % DEV_COLORS.length];
-}
-
-function isiInputTanggal(fromEl, toEl, fMs, tMs) {
-  fromEl.value = toLocalInput(new Date(fMs));
-  toEl.value = toLocalInput(new Date(tMs));
-}
-
-function bacaInputTanggal(fromEl, toEl) {
-  const fMs = new Date(fromEl.value).getTime();
-  const tMs = new Date(toEl.value).getTime();
-  if (!Number.isFinite(fMs) || !Number.isFinite(tMs) || fMs >= tMs) {
-    throw new Error("Rentang tanggal & jam tidak valid: 'Dari' harus lebih awal dari 'Sampai'.");
-  }
-  if (tMs - fMs > 366 * 24 * 3600 * 1000) {
-    throw new Error("Rentang tanggal maksimal 366 hari.");
-  }
-  return [fMs, tMs];
-}
-
-async function muatSemua(diam) {
-  try {
-    const [overview, devices] = await Promise.all([
-      fetchJson(`/api/v1/overview?hours=${state.cmpHours}&slots=${SLOTS}`),
-      fetchJson(`/api/v1/devices`),
-    ]);
-    state.overview = overview;
-    state.devices = devices;
-
-    const latestEntries = await Promise.all(
-      devices.map(async (d) => [d.device_id, await fetchJson(`/api/v1/devices/${d.device_id}/latest`, true)])
-    );
-    const healthEntries = await Promise.all(
-      devices.map(async (d) => [d.device_id, await fetchJson(`/api/v1/devices/${d.device_id}/health`)])
-    );
-    state.deviceLatest = Object.fromEntries(latestEntries);
-    state.deviceHealth = Object.fromEntries(healthEntries);
-
-    if (state.selectedDevice && !devices.some((d) => d.device_id === state.selectedDevice)) {
-      state.selectedDevice = null;
-    }
-
-    $("updTxt").textContent = new Date(overview.generated_at).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" });
-
-    if (!devices.length) {
-      tampilkanBanner("Belum ada perangkat terdaftar. Jalankan demo_server atau daftarkan perangkat.", false);
-    } else {
-      tampilkanBanner("", false);
-    }
-
-    if (state.selectedDevice) await muatDetailSeries();
-    if (state.view === "compare") await muatPerbandingan();
-    renderAll();
-  } catch (e) {
-    if (!diam) tampilkanBanner(e.message, true);
-  }
-}
-
-async function muatDetailSeries() {
-  if (!state.selectedDevice) return;
-  const qs = `param=${state.detailParam}&from=${encodeURIComponent(new Date(state.fromMs).toISOString())}&to=${encodeURIComponent(new Date(state.toMs).toISOString())}`;
-  state.detailSeries = await fetchJson(`/api/v1/devices/${state.selectedDevice}/series?${qs}`);
-  $("periodTxt").textContent = `${waktu(new Date(state.fromMs).toISOString())} — ${waktu(new Date(state.toMs).toISOString())}`;
-}
-
-async function muatPerbandingan(forceReload = false) {
-  if (forceReload) {
-    state.compareSeries = {};
-    state.compareStats = {};
-  }
-  const paramsNeeded = state.cmpParam === "all" ? PARAM_KEYS : [state.cmpParam];
-  const hours = Math.max(1, Math.min(24 * 366, Math.ceil((state.cmpToMs - state.cmpFromMs) / 3600000)));
-  state.cmpHours = hours;
-  const qs = `from=${encodeURIComponent(new Date(state.cmpFromMs).toISOString())}&to=${encodeURIComponent(new Date(state.cmpToMs).toISOString())}`;
-
-  const tasks = [];
-  if (state.cmpMode === "plot" || forceReload) {
-    tasks.push(fetchJson(`/api/v1/overview?hours=${hours}&slots=${SLOTS}`).then((ov) => (state.overview = ov)));
-  }
-
-  paramsNeeded.forEach((p) => {
-    if (!state.compareStats[p]) {
-      tasks.push(
-        fetchJson(`/api/v1/compare/devices?param=${p}&hours=${hours}`).then((res) => {
-          state.compareStats[p] = res;
-        })
+if (!window.Vue) {
+  const appRoot = document.getElementById("app");
+  if (appRoot) appRoot.removeAttribute("v-cloak");
+  const main = document.querySelector("main") || document.body;
+  main.innerHTML =
+    '<div class="empty-state"><h2>Vue gagal dimuat</h2><p>Periksa koneksi ke CDN cdnjs lalu muat ulang halaman.</p></div>';
+} else {
+  window.Vue.createApp({
+    data: function () {
+      const now = new Date();
+      const rangeStart = new Date(now.getTime() - DEFAULT_RANGE_HOURS * 3600000);
+      const alertStart = new Date(now.getTime() - ALERT_RANGE_DAYS * 24 * 3600 * 1000);
+      const saved = readStoredSession();
+      return Object.assign(
+        {
+          authToken: saved.token,
+          authUser: saved.user,
+          authMode: "login",
+          demoAvailable: false,
+          loginNotice: "",
+          loginSuccess: "",
+          loginUsername: "",
+          loginPassword: "",
+          registerForm: { username: "", email: "", password: "", role: "Operator" },
+          forgotForm: { username: "", email: "", new_password: "" },
+          loginBusy: false,
+          loginError: "",
+          m2State: { network_online: true, devices: [], offline_buffer: [], users: [] },
+          m2Busy: false,
+          m2Msg: "",
+          m2MsgType: "ok",
+          confirmDialog: null,
+          intervalDrafts: {},
+          ownerDrafts: {},
+          roleDrafts: {},
+          regForm: {
+            device_id: "esp32-gambut-02",
+            nama: "Alat Sensor Blok B",
+            tipe: "ESP32 + Wi-Fi HTTP",
+            initial_interval_sec: 15,
+            owner_username: "petani_siti",
+            plot_id: "",
+            plot_name: "Lahan Gambut Blok B",
+            plant: "padi",
+            area_ha: 1.4,
+          },
+          newUserForm: { username: "", email: "", password: "", role: "Operator" },
+          devices: [],
+          overview: null,
+          alerts: [],
+          latestByDevice: {},
+          healthByDevice: {},
+          selectedDeviceId: "",
+          selectedParam: "moisture",
+          rangePreset: "24h",
+          customRangeOpen: false,
+          fromInput: toInputValue(rangeStart),
+          toInput: toInputValue(now),
+          maxDateTime: toInputValue(now),
+          rangeFrom: rangeStart.toISOString(),
+          rangeTo: now.toISOString(),
+          tab: "ringkasan",
+          sidebarOpen: false,
+          detailSeries: null,
+          compareParam: "moisture",
+          compareSeries: {},
+          analysisData: null,
+          forecastData: null,
+          prescriptionData: null,
+          analysisSeries: null,
+          analysisChartParam: "moisture",
+          analysisChartMode: "combined",
+          selectedHorizon: "all",
+          analysisError: "",
+          analysisErrorDetail: "",
+          forecastError: "",
+          prescriptionError: "",
+          analysisLoading: false,
+          m4ParamOrder: M4_PARAM_ORDER,
+          m4Param: M4_PARAM,
+          anomalyParamFilter: "all",
+          anomalySeverityFilter: "all",
+          alertPreset: "1y",
+          alertPresets: ALERT_PRESETS,
+          alertLevelFilter: "all",
+          alertDeviceFilter: "all",
+          alertFromInput: toInputValue(alertStart),
+          alertToInput: toInputValue(now),
+          pending: 0,
+          allPending: 0,
+          loaded: false,
+          statusFilter: "all",
+          problemOnly: false,
+          error: "",
+          errorDetail: "",
+          updatedAt: "",
+          liveClock: formatClockWita(now),
+          liveEnabled: prefs.live,
+          theme: prefs.theme,
+          param: PARAM,
+          metricKeys: PARAM_KEYS,
+          tabs: TABS,
+          rangePresets: RANGE_PRESETS,
+          SUSPECT_LIMIT: SUSPECT_LIMIT,
+          UNUSABLE_LIMIT: UNUSABLE_LIMIT,
+        },
+        createExpertData(),
+        createPluginsData()
       );
-    }
-    if (!state.compareSeries[p]) {
-      tasks.push(
-        Promise.all(
-          state.devices.map(async (d) => [
-            d.device_id,
-            await fetchJson(`/api/v1/devices/${d.device_id}/series?param=${p}&${qs}`),
-          ])
-        ).then((entries) => {
-          state.compareSeries[p] = Object.fromEntries(entries);
-        })
+    },
+
+    computed: Object.assign(
+      {
+        isLoading: function () {
+          return this.pending > 0;
+        },
+        rangeInfo: function () {
+          const from = new Date(this.rangeFrom);
+          const to = new Date(this.rangeTo);
+          const hours = Math.max(1, (to.getTime() - from.getTime()) / 3600000);
+          return {
+            from: from,
+            to: to,
+            hours: hours,
+            label: formatDateTime(this.rangeFrom) + " \u2014 " + formatDateTime(this.rangeTo),
+          };
+        },
+        rangeError: function () {
+          const from = parseInputDate(this.fromInput);
+          const to = parseInputDate(this.toInput);
+          const max = parseInputDate(this.maxDateTime) || new Date();
+          if (!from || !to) return "Isi tanggal dan jam mulai serta akhir.";
+          if (from.getTime() > max.getTime()) return "Waktu mulai tidak boleh melewati waktu sekarang.";
+          if (to.getTime() > max.getTime()) return "Waktu akhir tidak boleh melewati waktu sekarang.";
+          if (from.getTime() >= to.getTime()) return "Waktu mulai harus lebih awal dari waktu akhir.";
+          if (to.getTime() - from.getTime() > MAX_RANGE_MS) return "Rentang maksimal 1 tahun (366 hari).";
+          return "";
+        },
+        alertRangeError: function () {
+          const from = parseInputDate(this.alertFromInput);
+          const to = parseInputDate(this.alertToInput);
+          const max = parseInputDate(this.maxDateTime) || new Date();
+          if (from && from.getTime() > max.getTime()) {
+            return "Waktu awal peringatan tidak boleh melewati waktu sekarang.";
+          }
+          if (to && to.getTime() > max.getTime()) {
+            return "Waktu akhir peringatan tidak boleh melewati waktu sekarang.";
+          }
+          if (from && to && from.getTime() >= to.getTime()) {
+            return "Waktu awal peringatan harus lebih awal dari waktu akhir.";
+          }
+          if (from && to && to.getTime() - from.getTime() > MAX_RANGE_MS) {
+            return "Rentang peringatan maksimal 1 tahun (366 hari).";
+          }
+          return "";
+        },
+        showGlobalRange: function () {
+          return this.tab === "detail" || this.tab === "banding" || this.tab === "analisis";
+        },
+        viewState: function () {
+          if (this.devices.length) return "ready";
+          if (this.allPending > 0 || !this.loaded) return "loading";
+          if (this.error) return "error";
+          return "empty";
+        },
+        visibleTabs: function () {
+          const role = this.authUser ? this.authUser.role : "";
+          return this.tabs.filter(function (t) {
+            return !t.roles || t.roles.indexOf(role) !== -1;
+          });
+        },
+        groupedTabs: function () {
+          const visible = this.visibleTabs;
+          return TAB_GROUPS
+            .map(function (group) {
+              return {
+                key: group.key,
+                label: group.label,
+                items: visible.filter(function (item) { return item.group === group.key; }),
+              };
+            })
+            .filter(function (group) { return group.items.length > 0; });
+        },
+        activeTabLabel: function () {
+          const key = this.tab;
+          const found = this.visibleTabs.find(function (item) { return item.key === key; });
+          return found ? found.label : "Ringkasan";
+        },
+        isDark: function () {
+          return this.theme === "dark";
+        },
+        plotsById: function () {
+          const map = {};
+          const plots = this.overview && Array.isArray(this.overview.plots) ? this.overview.plots : [];
+          plots.forEach(function (item) {
+            if (item && item.plot && item.plot.plot_id) map[item.plot.plot_id] = item.plot;
+          });
+          return map;
+        },
+        conditionRows: function () {
+          const self = this;
+          return this.devices.map(function (device) {
+            const latest = self.latestByDevice[device.device_id] || null;
+            return {
+              device: device,
+              latest: latest,
+              health: self.healthFor(device),
+              status: statusMeta(self.healthFor(device)),
+              quality: qualityMeta(latest),
+              npk: npkMeta(latest),
+              plot: device.plot_id ? self.plotsById[device.plot_id] || null : null,
+              metrics: self.metricKeys.map(function (key) {
+                const value = latest ? latest[PARAM[key].field] : null;
+                return { key: key, value: value, level: classifyLevel(key, value, latest) };
+              }),
+            };
+          });
+        },
+        selectedRow: function () {
+          const id = this.selectedDeviceId;
+          return this.conditionRows.find(function (row) { return row.device.device_id === id; }) ||
+            this.conditionRows[0] || null;
+        },
+        selectedLatest: function () {
+          return this.selectedRow ? this.selectedRow.latest : null;
+        },
+        selectedQuality: function () {
+          return qualityMeta(this.selectedLatest);
+        },
+        selectedNpk: function () {
+          return npkMeta(this.selectedLatest);
+        },
+        selectedPlot: function () {
+          const device = this.selectedRow ? this.selectedRow.device : null;
+          return device && device.plot_id ? this.plotsById[device.plot_id] || null : null;
+        },
+        selectedTrend: function () {
+          return this.detailSeries ? describeTrend(this.detailSeries.change, this.selectedParam) : null;
+        },
+        historyHasData: function () {
+          const buckets = this.detailSeries && this.detailSeries.buckets ? this.detailSeries.buckets : [];
+          return buckets.some(function (bucket) { return isNum(bucket.mean); });
+        },
+        intervalText: function () {
+          return this.detailSeries ? formatInterval(this.detailSeries.interval_secs) : "\u2014";
+        },
+        detailDataCoverageNote: function () {
+          const buckets = this.detailSeries && Array.isArray(this.detailSeries.buckets)
+            ? this.detailSeries.buckets : [];
+          if (!buckets.length || !this.rangeFrom) return "";
+          const firstMs = Date.parse(buckets[0].start);
+          const fromMs = Date.parse(this.rangeFrom);
+          if (!Number.isFinite(firstMs) || !Number.isFinite(fromMs)) return "";
+          if (firstMs - fromMs > 24 * 3600 * 1000) {
+            return "Data tersimpan baru tersedia mulai " + formatDateTime(buckets[0].start) +
+              " (belum ada rekaman sensor sebelum tanggal ini).";
+          }
+          return "";
+        },
+        compareDataCoverageNote: function () {
+          const series = this.compareSeries || {};
+          let earliest = Infinity;
+          let earliestIso = "";
+          Object.keys(series).forEach(function (deviceId) {
+            const buckets = series[deviceId] && series[deviceId].buckets;
+            if (Array.isArray(buckets) && buckets.length) {
+              const ms = Date.parse(buckets[0].start);
+              if (Number.isFinite(ms) && ms < earliest) {
+                earliest = ms;
+                earliestIso = buckets[0].start;
+              }
+            }
+          });
+          const fromMs = Date.parse(this.rangeFrom);
+          if (!earliestIso || !Number.isFinite(fromMs)) return "";
+          if (earliest - fromMs > 24 * 3600 * 1000) {
+            return "Data tersimpan baru tersedia mulai " + formatDateTime(earliestIso) +
+              " (belum ada rekaman sensor sebelum tanggal ini).";
+          }
+          return "";
+        },
+        compareHasData: function () {
+          const series = this.compareSeries;
+          return Object.keys(series).some(function (deviceId) {
+            const buckets = series[deviceId] && series[deviceId].buckets;
+            return Array.isArray(buckets) && buckets.some(function (bucket) { return isNum(bucket.mean); });
+          });
+        },
+        filteredAlerts: function () {
+          const self = this;
+          const from = parseInputDate(this.alertFromInput);
+          const to = parseInputDate(this.alertToInput);
+          const fromMs = from ? from.getTime() : -Infinity;
+          const toMs = to ? to.getTime() : Infinity;
+          const selected = this.alertDeviceFilter === "all" ? null :
+            this.devices.find(function (d) { return d.device_id === self.alertDeviceFilter; }) || null;
+          const rows = this.alerts.filter(function (alert) {
+            if (self.alertLevelFilter !== "all" && alert.level !== self.alertLevelFilter) return false;
+            if (selected) {
+              if (!selected.plot_id || selected.plot_id !== alert.plot_id) return false;
+            }
+            const ts = Date.parse(alert.ts);
+            return !Number.isFinite(ts) || (ts >= fromMs && ts <= toMs);
+          });
+          return rows.slice().sort(function (a, b) { return Date.parse(b.ts) - Date.parse(a.ts); });
+        },
+        activeAlertCounts: function () {
+          let critical = 0;
+          let warning = 0;
+          (this.alerts || []).forEach(function (a) {
+            if (a.level === "critical") critical += 1;
+            else if (a.level === "warning") warning += 1;
+          });
+          return { critical: critical, warning: warning, total: critical + warning };
+        },
+        fleetSummary: function () {
+          const total = this.statusRows.length;
+          const online = this.statusCounts.online || 0;
+          const offline = this.statusCounts.offline || 0;
+          const stale = this.statusCounts.stale || 0;
+          const alerts = this.activeAlertCounts;
+          return {
+            total: total,
+            online: online,
+            offline: offline,
+            stale: stale,
+            critical: alerts.critical,
+            warning: alerts.warning,
+          };
+        },
+        statusRows: function () {
+          const self = this;
+          return this.devices.map(function (device) {
+            const health = self.healthFor(device);
+            const latest = self.latestFor(device);
+            const pct = clampPct((health.score || 0) * 100);
+            const suspectPct = clampPct((health.suspect_ratio || 0) * 100);
+            const unusablePct = Math.min(clampPct((health.unusable_ratio || 0) * 100), 100 - suspectPct);
+            const status = statusMeta(health);
+            let dq = { cls: "ok", text: "Data bersih" };
+            if (health.status === "no_data") dq = { cls: "none", text: "Belum ada data" };
+            else if (unusablePct >= UNUSABLE_LIMIT) dq = { cls: "bad", text: "Tidak layak pakai \u2014 perlu kalibrasi" };
+            else if (suspectPct >= SUSPECT_LIMIT) dq = { cls: "warn", text: "Mencurigakan \u2014 perlu dicek" };
+            const problem = status.key === "offline" || status.key === "stale" ||
+              dq.cls === "bad" || dq.cls === "warn" || (status.key !== "no_data" && pct < 40);
+            return {
+              device: device,
+              health: health,
+              status: status,
+              scorePct: pct,
+              scoreColor: scoreColor(pct),
+              suspectPct: suspectPct,
+              unusablePct: unusablePct,
+              validPct: health.status === "no_data" ? 0 : Math.max(0, 100 - suspectPct - unusablePct),
+              dq: dq,
+              problem: problem,
+              quality: qualityMeta(latest),
+            };
+          });
+        },
+        statusCounts: function () {
+          const counts = { online: 0, stale: 0, offline: 0, no_data: 0 };
+          this.statusRows.forEach(function (row) {
+            if (counts[row.status.key] != null) counts[row.status.key] += 1;
+          });
+          return counts;
+        },
+        avgHealth: function () {
+          if (!this.statusRows.length) return 0;
+          const total = this.statusRows.reduce(function (sum, row) { return sum + row.scorePct; }, 0);
+          return Math.round(total / this.statusRows.length);
+        },
+        avgHealthColor: function () {
+          return scoreColor(this.avgHealth);
+        },
+        healthVerdict: function () {
+          const band = healthBand(this.avgHealth);
+          if (band === "good") return { cls: "ok", text: "Sehat" };
+          if (band === "fair") return { cls: "warn", text: "Perlu perhatian" };
+          return { cls: "bad", text: "Kritis" };
+        },
+        statusSummary: function () {
+          const rows = this.statusRows;
+          const bands = { good: 0, fair: 0, poor: 0 };
+          let suspectDevices = 0;
+          let unusableDevices = 0;
+          let problemCount = 0;
+          let suspectSum = 0;
+          let unusableSum = 0;
+          rows.forEach(function (row) {
+            bands[healthBand(row.scorePct)] += 1;
+            if (row.suspectPct >= SUSPECT_LIMIT) suspectDevices += 1;
+            if (row.unusablePct >= UNUSABLE_LIMIT) unusableDevices += 1;
+            if (row.problem) problemCount += 1;
+            suspectSum += row.suspectPct;
+            unusableSum += row.unusablePct;
+          });
+          const n = rows.length || 1;
+          return {
+            bands: bands,
+            suspectDevices: suspectDevices,
+            unusableDevices: unusableDevices,
+            problemCount: problemCount,
+            avgSuspect: Math.round(suspectSum / n),
+            avgUnusable: Math.round(unusableSum / n),
+          };
+        },
+        statusFilters: function () {
+          const c = this.statusCounts;
+          return [
+            { key: "all", label: "Semua", count: this.statusRows.length },
+            { key: "online", label: "Online", count: c.online },
+            { key: "stale", label: "Tertunda", count: c.stale },
+            { key: "offline", label: "Offline", count: c.offline },
+            { key: "no_data", label: "Belum ada data", count: c.no_data },
+          ];
+        },
+        filteredStatusRows: function () {
+          const filter = this.statusFilter;
+          const problemOnly = this.problemOnly;
+          return this.statusRows.filter(function (row) {
+            if (filter !== "all" && row.status.key !== filter) return false;
+            return !problemOnly || row.problem;
+          });
+        },
+        prescriptionHasAction: function () {
+          return Boolean(
+            this.prescriptionData &&
+            (this.prescriptionData.irrigation || this.prescriptionData.amendment)
+          );
+        },
+        analysisSummary: function () {
+          const data = this.analysisData;
+          const risks = data && Array.isArray(data.risks) ? data.risks : [];
+          const peak = risks.reduce(function (best, item) {
+            return !best || item.score > best.score ? item : best;
+          }, null);
+          const peakPct = peak ? this.pct(peak.score) : 0;
+          const peakMeta = peak ? this.riskLevelMeta(peak.level) : this.riskLevelMeta("low");
+          let peakLabel = "Semua indikator risiko ekstrem dalam batas aman.";
+          if (peak && peakPct > 0) {
+            peakLabel = "Risiko utama: " + this.riskLabel(peak.kind);
+          } else if (this.prescriptionHasAction) {
+            peakLabel = "Risiko ekstrem rendah, namun penyesuaian budidaya disarankan di bawah.";
+          }
+          const anomalyCount = data && Array.isArray(data.anomalies) ? data.anomalies.length : 0;
+          const confidencePct = peak ? this.pct(peak.confidence) : 0;
+          return {
+            peakPct: peakPct,
+            peakMeta: peakMeta,
+            peakLabel: peakLabel,
+            anomalyCount: anomalyCount,
+            confidencePct: confidencePct,
+          };
+        },
+        analysisExtras: function () {
+          const inputs = this.analysisData && this.analysisData.provenance &&
+            Array.isArray(this.analysisData.provenance.inputs)
+            ? this.analysisData.provenance.inputs : [];
+          const kv = {};
+          inputs.forEach(function (entry) {
+            const idx = String(entry).indexOf("=");
+            if (idx > 0) {
+              kv[entry.slice(0, idx).trim()] = entry.slice(idx + 1).trim();
+            }
+          });
+
+          let sqi = null;
+          if (kv.sqi_score != null) {
+            const num = parseFloat(kv.sqi_score);
+            if (Number.isFinite(num)) {
+              sqi = {
+                score: num,
+                scorePct: clampPct(num),
+                scoreText: formatNumber(num, 0),
+                category: kv.sqi_category || "",
+                meta: this.sqiMeta(kv.sqi_category),
+              };
+            }
+          }
+
+          let forecast12h = null;
+          const m12 = kv.forecast_12h_moisture_pct != null ? parseFloat(kv.forecast_12h_moisture_pct) : NaN;
+          const c12 = kv.forecast_12h_confidence != null ? parseFloat(kv.forecast_12h_confidence) : NaN;
+          let sqi12 = null;
+          if (kv.forecast_12h_sqi) {
+            const match = /^([0-9.]+)\s*(?:\(([^)]+)\))?/.exec(kv.forecast_12h_sqi);
+            if (match) {
+              const val = parseFloat(match[1]);
+              const cat = match[2] || "";
+              if (Number.isFinite(val)) {
+                sqi12 = { scoreText: formatNumber(val, 0), meta: this.sqiMeta(cat) };
+              }
+            }
+          }
+          if (Number.isFinite(m12) || sqi12) {
+            forecast12h = {
+              moisturePct: Number.isFinite(m12) ? m12 : null,
+              sqi: sqi12,
+              confidencePct: Number.isFinite(c12) ? this.pct(c12) : null,
+            };
+          }
+
+          return { sqi: sqi, forecast12h: forecast12h };
+        },
+        activeForecastHorizon: function () {
+          const list = this.forecastData && Array.isArray(this.forecastData.horizons)
+            ? this.forecastData.horizons : [];
+          if (this.selectedHorizon === "all") return null;
+          return list.find((h) => h.horizon_hours === this.selectedHorizon) || list[0] || null;
+        },
+        forecastSqi24h: function () {
+          const list = this.forecastData && Array.isArray(this.forecastData.horizons)
+            ? this.forecastData.horizons : [];
+          if (!list.length) return null;
+          const h24 = list.find((h) => h.horizon_hours === 24) || list[list.length - 1];
+          if (!h24 || !h24.predicted_sqi || !isNum(h24.predicted_sqi.score)) return null;
+          const scorePct = clampPct(h24.predicted_sqi.score);
+          return {
+            horizonHours: h24.horizon_hours,
+            scorePct: scorePct,
+            scoreText: formatNumber(h24.predicted_sqi.score, 0),
+            meta: this.sqiMeta(h24.predicted_sqi.category),
+          };
+        },
+        trendRows: function () {
+          const data = this.analysisData;
+          const trends = data && Array.isArray(data.trends) ? data.trends : [];
+          const latest = this.selectedLatest;
+          return trends.map((t) => {
+            const cfg = PARAM[t.parameter];
+            const current = latest && cfg ? latest[cfg.field] : null;
+            return {
+              parameter: t.parameter,
+              current: current,
+              slope: t.slope_per_hour,
+              confidence: t.confidence,
+              dir: this.trendDirectionMeta(t.direction),
+            };
+          });
+        },
+        filteredAnomalies: function () {
+          const list = this.analysisData && Array.isArray(this.analysisData.anomalies)
+            ? this.analysisData.anomalies : [];
+          const pFilter = this.anomalyParamFilter;
+          const sFilter = this.anomalySeverityFilter;
+          return list
+            .filter(function (an) {
+              if (pFilter !== "all" && an.parameter !== pFilter) return false;
+              if (sFilter !== "all" && an.severity !== sFilter) return false;
+              return true;
+            })
+            .slice()
+            .sort(function (a, b) {
+              return Date.parse(b.ts) - Date.parse(a.ts);
+            });
+        },
+        m4ExecKpi: function () {
+          const a = this.analysisData;
+          if (!a) return null;
+          const rx = this.prescriptionData;
+          const kv = parseKvInputs(a.provenance && a.provenance.inputs);
+          const sqiRaw = kv.sqi_score != null ? parseFloat(kv.sqi_score) : NaN;
+          const sqiMeta = this.sqiMeta(kv.sqi_category);
+
+          const risks = Array.isArray(a.risks) ? a.risks : [];
+          const peak = risks.reduce(function (best, cur) {
+            return !best || cur.score > best.score ? cur : best;
+          }, null);
+          const peakPctVal = peak ? this.pct(peak.score) : 0;
+          const peakMeta = peak ? this.riskLevelMeta(peak.level) : this.riskLevelMeta("low");
+          const horizons = this.forecastData && Array.isArray(this.forecastData.horizons)
+            ? this.forecastData.horizons : [];
+          const h24 = horizons.length ? horizons[horizons.length - 1] : null;
+          const dom24 = h24 && h24.dominant_risk;
+          let riskNote = "Semua 4 indikator risiko dalam batas aman";
+          if (peakPctVal === 0 && dom24 && dom24.score >= 0.3) {
+            riskNote = "Saat ini aman; proyeksi +" + h24.horizon_hours + "j: " +
+              this.riskLabel(dom24.kind) + " " + this.pct(dom24.score) + "%";
+          } else if (peakPctVal > 0 && peak) {
+            riskNote = "Dominan saat ini: " + this.riskLabel(peak.kind);
+          }
+
+          let dssVal = "Optimal";
+          let dssBadge = { cls: "ok", text: "Sesuai target" };
+          let dssNote = "Tidak ada tindakan mendesak";
+          if (this.prescriptionError) {
+            dssVal = "Gagal dimuat";
+            dssBadge = { cls: "bad", text: "Error" };
+            dssNote = "Gagal mengambil rekomendasi tindakan";
+          } else if (!rx) {
+            dssVal = "\u2014";
+            dssBadge = { cls: "none", text: "Belum tersedia" };
+            dssNote = "Data preskripsi belum tersedia pada rentang ini";
+          } else if (rx.irrigation) {
+            dssVal = formatNumber(rx.irrigation.water_volume_liters_per_m2, 1) + " L/m\u00b2";
+            dssBadge = { cls: "warn", text: "Perlu irigasi" };
+            dssNote = "Durasi siram " + formatNumber(rx.irrigation.recommended_duration_minutes, 0) +
+              " menit \u00b7 pH " + (rx.amendment ? "perlu penyesuaian" : "optimal");
+          } else if (rx.amendment) {
+            dssVal = formatNumber(rx.amendment.grams_per_m2, 0) + " g/m\u00b2";
+            dssBadge = { cls: "warn", text: "Ameliorasi pH" };
+            dssNote = rx.amendment.action_label + " \u00b7 Irigasi cukup";
+          } else {
+            dssNote = "Kelembapan " + formatValue("moisture", rx.current_moisture_pct) + " \u00b7 pH " + formatValue("ph", rx.mean_ph);
+          }
+
+          const confVal = peak ? peak.confidence : (rx ? rx.confidence : 0);
+          const confPct = this.pct(confVal);
+          const agg = kv.aggregation ? kv.aggregation.toUpperCase() : "SMA-3";
+          const anomalyCount = Array.isArray(a.anomalies) ? a.anomalies.length : 0;
+
+          return {
+            sqiVal: isNum(sqiRaw) ? formatNumber(sqiRaw, 0) : "\u2014",
+            sqiBadge: isNum(sqiRaw) ? sqiMeta : { cls: "none", text: "\u2014" },
+            peakPct: peakPctVal,
+            peakBadge: peakMeta,
+            riskNote: riskNote,
+            dssVal: dssVal,
+            dssBadge: dssBadge,
+            dssNote: dssNote,
+            confPct: confPct,
+            sampleCount: a.sample_count,
+            confNote: agg + " \u00b7 " + anomalyCount + " anomali terdeteksi",
+          };
+        },
+        m4ParamStrip: function () {
+          const a = this.analysisData;
+          if (!a) return [];
+          const trendsByParam = {};
+          (a.trends || []).forEach(function (t) { trendsByParam[t.parameter] = t; });
+          const kv = parseKvInputs(a.provenance && a.provenance.inputs);
+          const meanKeyMap = {
+            moisture: "mean_moisture_pct",
+            ph: "mean_ph",
+            ec: "mean_ec_ms_cm",
+            temperature: "mean_temperature_c",
+            npk: "mean_npk_pct",
+          };
+          const horizons = this.forecastData && Array.isArray(this.forecastData.horizons)
+            ? this.forecastData.horizons : [];
+          const h0 = horizons.length && Array.isArray(horizons[0].parameters) ? horizons[0].parameters : [];
+          const baseByParam = {};
+          h0.forEach(function (p) { baseByParam[p.parameter] = p.baseline_value; });
+          const latest = this.selectedLatest;
+
+          const gaugeCfg = {
+            moisture: { min: 0, optLo: 45, optHi: 75, max: 100, label: "Optimal 45\u201375%" },
+            ph: { min: 2, optLo: 3.5, optHi: 5.5, max: 10, label: "Optimal 3,5\u20135,5" },
+            ec: { min: 0, optLo: 0, optHi: 1.0, max: 3.0, label: "Optimal \u2264 1,0 mS/cm" },
+            temperature: { min: 10, optLo: 20, optHi: 32, max: 45, label: "Optimal 20\u201332 \u00b0C" },
+            npk: { min: 0, optLo: 33.3, optHi: 66.6, max: 100, label: "Optimal 33\u201367%" },
+          };
+
+          return M4_PARAM_ORDER.map((key) => {
+            const cfg = M4_PARAM[key];
+            const g = gaugeCfg[key];
+            const t = trendsByParam[key];
+            let val = isNum(baseByParam[key]) ? baseByParam[key] : NaN;
+            if (!isNum(val) && kv[meanKeyMap[key]] != null) {
+              val = parseFloat(kv[meanKeyMap[key]]);
+            }
+            if (!isNum(val) && latest && cfg && isNum(latest[cfg.field])) {
+              val = latest[cfg.field];
+            }
+            const cellCls = classifyM4Cell(key, val);
+            const dotCls = cellCls === "cell-bad" ? "bad" : (cellCls === "cell-warn" ? "warn" : "");
+            const span = Math.max(0.001, g.max - g.min);
+            const optLeftPct = Math.max(0, Math.min(100, ((g.optLo - g.min) / span) * 100));
+            const optWidthPct = Math.max(4, Math.min(100 - optLeftPct, ((g.optHi - g.optLo) / span) * 100));
+            const hasMarker = isNum(val);
+            const markerPct = hasMarker ? Math.max(0, Math.min(100, ((val - g.min) / span) * 100)) : 0;
+            return {
+              key: key,
+              label: cfg.label,
+              valText: hasMarker ? formatValue(key, val) : "\u2014",
+              cellCls: cellCls,
+              dotCls: dotCls,
+              dirText: t ? directionArrowText(t.direction) : "Stabil",
+              slopeText: t ? formatSigned(t.slope_per_hour, 3) + " " + cfg.slopeUnit : "\u2014",
+              optLeftPct: optLeftPct,
+              optWidthPct: optWidthPct,
+              markerPct: markerPct,
+              hasMarker: hasMarker,
+              zoneLabel: g.label,
+            };
+          });
+        },
+        m4SensorFreshness: function () {
+          const h = this.selectedDeviceId ? this.healthByDevice[this.selectedDeviceId] : null;
+          if (!h) {
+            return { cls: "none", dotCls: "", label: "Status belum tersedia" };
+          }
+          const st = h.status;
+          const ago = h.last_seen ? timeAgo(h.last_seen) : "";
+          if (st === "online") {
+            return { cls: "ok", dotCls: "ok", label: ago ? "Online \u00b7 diperbarui " + ago : "Online" };
+          }
+          if (st === "stale") {
+            return { cls: "warn", dotCls: "warn", label: ago ? "Data lama \u00b7 " + ago : "Data lama" };
+          }
+          if (st === "offline") {
+            return { cls: "bad", dotCls: "bad", label: ago ? "Offline \u00b7 " + ago : "Offline" };
+          }
+          return { cls: "none", dotCls: "", label: "Belum ada data" };
+        },
+        m4AlertBanner: function () {
+          const a = this.analysisData;
+          if (!a) return null;
+          const active = (this.alerts || []).filter(function (al) {
+            return al.level === "critical" || al.level === "warning";
+          });
+          if (!active.length) return null;
+          const local = active.filter(function (al) { return al.plot_id === a.plot_id; });
+          const useList = local.length ? local : active;
+          const crit = useList.filter(function (al) { return al.level === "critical"; }).length;
+          const warn = useList.filter(function (al) { return al.level === "warning"; }).length;
+          return {
+            isCrossPlot: !local.length,
+            critical: crit,
+            warning: warn,
+            isCritical: local.length ? crit > 0 : false,
+            message: localizeAlertMessage(useList[0].message),
+          };
+        },
+        m4ConclusionBanner: function () {
+          const a = this.analysisData;
+          const kpi = this.m4ExecKpi;
+          if (!a || !kpi) return null;
+          const plot = this.plotNameFor(a.plot_id);
+          const rx = this.prescriptionData;
+          const risks = Array.isArray(a.risks) ? a.risks : [];
+          const peak = risks.reduce(function (best, cur) {
+            return !best || cur.score > best.score ? cur : best;
+          }, null);
+          const etas = this.forecastData && Array.isArray(this.forecastData.threshold_etas)
+            ? this.forecastData.threshold_etas : [];
+          const soonEta = etas.length ? etas[0] : null;
+
+          const actions = [];
+          if (rx && rx.irrigation) actions.push("irigasi " + formatNumber(rx.irrigation.water_volume_liters_per_m2, 1) + " L/m\u00b2");
+          if (rx && rx.amendment) actions.push(rx.amendment.action_label.toLowerCase() + " " + formatNumber(rx.amendment.grams_per_m2, 0) + " g/m\u00b2");
+
+          let cls = "ok";
+          let statusPhrase = "dalam kondisi baik";
+          if (kpi.sqiBadge.cls === "bad" || (peak && (peak.level === "critical" || peak.level === "high"))) {
+            cls = "bad";
+            statusPhrase = "dalam kondisi kritis";
+          } else if (kpi.sqiBadge.cls === "warn" || (peak && peak.level === "medium") || actions.length) {
+            cls = "warn";
+            statusPhrase = "memerlukan perhatian";
+          } else if (kpi.sqiBadge.text === "Sangat Baik") {
+            statusPhrase = "dalam kondisi sangat baik";
+          }
+
+          let text = plot + " " + statusPhrase + " (SQI " + kpi.sqiVal + ")";
+          if (peak && this.pct(peak.score) > 0) {
+            text += " dengan risiko dominan " + this.riskLabel(peak.kind).toLowerCase() + " " + this.pct(peak.score) + "%";
+          }
+          if (soonEta) {
+            text += " (ETA " + this.riskLabel(soonEta.kind).toLowerCase() + " ~" + formatNumber(soonEta.estimated_hours, 1) + " jam)";
+          }
+          if (actions.length) {
+            text += " \u2014 disarankan segera lakukan " + actions.join(" & ") + ".";
+          } else if (this.prescriptionError) {
+            text += " \u2014 rekomendasi tindakan belum dapat dimuat.";
+          } else {
+            text += " \u2014 pertahankan kondisi lahan saat ini.";
+          }
+          return { cls: cls, text: text };
+        },
+        m4ExpertReco: function () {
+          const a = this.analysisData;
+          if (!a || !Array.isArray(this.expertRecommendations)) return null;
+          return this.expertRecommendations.find(function (item) {
+            return item.plot_id === a.plot_id;
+          }) || null;
+        },
+        m4MatrixRows: function () {
+          const rep = this.forecastData;
+          const horizons = rep && Array.isArray(rep.horizons) ? rep.horizons : [];
+          if (!horizons.length) return [];
+          return M4_PARAM_ORDER.map((key) => {
+            const cfg = M4_PARAM[key];
+            const hCells = horizons.map((h) => (h.parameters || []).find((p) => p.parameter === key) || null);
+            const first = hCells.find(Boolean);
+            return {
+              key: key,
+              label: cfg.label,
+              unit: cfg.unit,
+              baselineText: first ? formatNumber(first.baseline_value, cfg.dec) : "\u2014",
+              slopeText: first ? formatSigned(first.slope_per_hour, 3) : "\u2014",
+              cells: hCells.map((p) => {
+                if (!p) return { empty: true };
+                return {
+                  empty: false,
+                  cls: classifyM4Cell(key, p.predicted_value),
+                  valText: formatNumber(p.predicted_value, cfg.dec),
+                  rangeText: formatNumber(p.lower_bound, cfg.dec) + "\u2013" + formatNumber(p.upper_bound, cfg.dec),
+                };
+              }),
+            };
+          });
+        },
+        m4HorizonSummary: function () {
+          const rep = this.forecastData;
+          const horizons = rep && Array.isArray(rep.horizons) ? rep.horizons : [];
+          return horizons.map((h) => {
+            const dom = h.dominant_risk;
+            const domScore = dom ? dom.score : 0;
+            const rCls = m4RiskSeverityClass(domScore);
+            return {
+              horizonHours: h.horizon_hours,
+              sqiText: h.predicted_sqi ? "SQI " + Math.round(h.predicted_sqi.score) : "\u2014",
+              riskText: dom && domScore > 0 ? this.riskLabel(dom.kind) + " " + this.pct(domScore) + "%" : "Aman 0%",
+              riskCls: rCls,
+              confPct: this.pct(h.confidence),
+            };
+          });
+        },
+        m4ProvenanceCols: function () {
+          return [
+            {
+              key: "analysis",
+              title: "Analisis & Evaluasi Risiko",
+              prov: this.analysisData ? this.analysisData.provenance : null,
+              extraConf: null,
+            },
+            {
+              key: "prescription",
+              title: "Rekomendasi Tindakan",
+              prov: this.prescriptionData ? this.prescriptionData.provenance : null,
+              extraConf: this.prescriptionData ? this.prescriptionData.confidence : null,
+            },
+          ];
+        },
+      },
+      expertComputed
+    ),
+
+    watch: {
+      selectedDeviceId: function () {
+        if (this.tab === "detail" && !this._openingDevice) {
+          this.loadDetail();
+          this.scheduleRender();
+        }
+        if (this.tab === "analisis") this.loadAnalysis();
+      },
+      selectedParam: function () {
+        if (this.tab === "detail") this.loadDetail();
+      },
+      compareParam: function () {
+        if (this.tab === "banding") this.loadCompare();
+      },
+      sidebarOpen: function (open) {
+        document.body.classList.toggle("no-scroll", open);
+      },
+      tab: function (value) {
+        const targetHash = "#/" + value;
+        if (window.location.hash !== targetHash) {
+          window.location.hash = targetHash;
+        }
+        if (value === "detail" && !this._openingDevice) this.loadDetail();
+        if (value === "banding") this.loadCompare();
+        if (value === "analisis") this.loadAnalysis();
+        if (value === "pakar") this.loadExpertAll();
+        if (value === "plugins") this.loadPlugins();
+        this.$nextTick(() => this.renderActiveChart());
+      },
+      detailSeries: function () {
+        this.scheduleRender();
+      },
+      compareSeries: function () {
+        this.scheduleRender();
+      },
+    },
+
+    created: function () {
+      this._loadToken = 0;
+      this._detailToken = 0;
+      this._compareToken = 0;
+      this._openingDevice = false;
+      this._historyChart = null;
+      this._compareChart = null;
+      this._forecastChart = null;
+    },
+
+    mounted: function () {
+      this._onKeydown = (event) => {
+        if (event.key === "Escape") {
+          if (this.confirmDialog) this.cancelConfirm();
+          else if (this.sidebarOpen) this.sidebarOpen = false;
+        }
+      };
+      this._resizeTimer = null;
+      this._onResize = () => {
+        if (this._resizeTimer) clearTimeout(this._resizeTimer);
+        this._resizeTimer = setTimeout(() => {
+          if (this.tab === "detail" || this.tab === "banding") {
+            this.renderActiveChart();
+          } else if (this.tab === "analisis" && this._forecastChart) {
+            this._forecastChart.resize();
+          }
+        }, 160);
+      };
+      const initialTab = parseTabFromHash(
+        window.location.hash,
+        TABS.map(function (t) { return t.key; })
       );
-    }
-  });
+      if (initialTab) this.tab = initialTab;
+      this._onHashChange = () => {
+        const keys = this.visibleTabs.map(function (t) { return t.key; });
+        const next = parseTabFromHash(window.location.hash, keys);
+        if (next && next !== this.tab) this.tab = next;
+      };
+      this._clockTimer = setInterval(() => {
+        this.liveClock = formatClockWita(new Date());
+      }, 1000);
+      this._liveTimer = null;
+      this._onVisibilityChange = () => {
+        if (!document.hidden && this.liveEnabled && this.authUser && this.authToken) {
+          this.liveTick();
+        }
+      };
+      document.addEventListener("keydown", this._onKeydown);
+      document.addEventListener("visibilitychange", this._onVisibilityChange);
+      window.addEventListener("resize", this._onResize);
+      window.addEventListener("hashchange", this._onHashChange);
+      this.syncLiveTimer();
+      if (this.authToken && this.authUser) {
+        this.loadAll();
+      } else {
+        fetch("/api/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+        })
+          .then((authRes) => {
+            if (authRes.status !== 404) {
+              this.demoAvailable = false;
+              return;
+            }
+            return fetch("/api/v1/devices").then((res) => {
+              if (res.ok) {
+                this.demoAvailable = true;
+                this.enterDemoMode();
+              }
+            });
+          })
+          .catch(() => {});
+      }
+    },
 
-  await Promise.all(tasks);
+    beforeUnmount: function () {
+      document.removeEventListener("keydown", this._onKeydown);
+      document.removeEventListener("visibilitychange", this._onVisibilityChange);
+      window.removeEventListener("resize", this._onResize);
+      window.removeEventListener("hashchange", this._onHashChange);
+      if (this._resizeTimer) clearTimeout(this._resizeTimer);
+      if (this._m2ToastTimer) clearTimeout(this._m2ToastTimer);
+      if (this._liveTimer) clearInterval(this._liveTimer);
+      if (this._clockTimer) clearInterval(this._clockTimer);
+      document.body.classList.remove("no-scroll");
+      if (this._historyChart) this._historyChart.destroy();
+      if (this._compareChart) this._compareChart.destroy();
+      if (this._forecastChart) {
+        this._forecastChart.dispose();
+        this._forecastChart = null;
+      }
+    },
+
+    methods: Object.assign(
+      {
+        startBusy: function () {
+          this.pending += 1;
+        },
+        endBusy: function () {
+          this.pending = Math.max(0, this.pending - 1);
+        },
+        refresh: function () {
+          this.slidePresetWindowIfActive();
+          this.loadAll();
+        },
+        toggleLive: function () {
+          this.liveEnabled = !this.liveEnabled;
+          try {
+            window.localStorage.setItem(LIVE_KEY, String(this.liveEnabled));
+          } catch (_) {
+            /* abaikan jika localStorage diblokir */
+          }
+          this.syncLiveTimer();
+          if (this.liveEnabled && this.authUser && this.authToken) {
+            this.liveTick();
+          }
+        },
+        syncLiveTimer: function () {
+          if (this._liveTimer) {
+            clearInterval(this._liveTimer);
+            this._liveTimer = null;
+          }
+          if (this.liveEnabled) {
+            this._liveTimer = setInterval(() => this.liveTick(), LIVE_INTERVAL_MS);
+          }
+        },
+        slidePresetWindowIfActive: function () {
+          if (this.rangePreset === "custom") return;
+          const win = computePresetWindow(this.rangePreset, Date.now());
+          if (!win) return;
+          this.maxDateTime = toInputValue(win.to);
+          this.fromInput = toInputValue(win.from);
+          this.toInput = toInputValue(win.to);
+          this.rangeFrom = win.from.toISOString();
+          this.rangeTo = win.to.toISOString();
+        },
+        liveTick: function () {
+          if (!this.liveEnabled || document.hidden) return;
+          if (!this.authToken || !this.authUser) return;
+          if (this.pending > 0 || this.allPending > 0 || this.confirmDialog) return;
+          this.slidePresetWindowIfActive();
+          this.loadAll({ silent: true });
+        },
+        roleLabel: function (role) {
+          if (role === "Operator") return "Petani";
+          if (role === "Viewer") return "Peneliti";
+          if (role === "Admin") return "Admin";
+          return role || "-";
+        },
+        switchAuthMode: function (mode) {
+          this.authMode = mode;
+          this.loginError = "";
+          this.loginSuccess = "";
+          if (mode === "forgot" && this.loginUsername && !this.forgotForm.username) {
+            this.forgotForm.username = this.loginUsername;
+          }
+        },
+        enterDemoMode: function () {
+          this.loginError = "";
+          this.loginNotice = "";
+          this.loginSuccess = "";
+          this.authToken = "demo";
+          this.authUser = { username: "Mode Demo", role: "Viewer" };
+          const allowed = this.visibleTabs.map(function (t) { return t.key; });
+          const hashed = parseTabFromHash(window.location.hash, allowed);
+          this.tab = hashed || "ringkasan";
+          window.location.hash = "#/" + this.tab;
+          this.loadAll();
+        },
+        login: async function () {
+          if (this.loginBusy) return;
+          this.loginBusy = true;
+          this.loginError = "";
+          this.loginNotice = "";
+          this.loginSuccess = "";
+          try {
+            const res = await postJson("/api/auth/login", {
+              username: this.loginUsername,
+              password: this.loginPassword,
+            });
+            if (res.status === 404) {
+              this.loginError = "Server autentikasi belum aktif. Jalankan server utama bersama dengan perintah: cargo run -p soil_server";
+              return;
+            }
+            if (res.status >= 500) {
+              this.loginError = "Server autentikasi sedang mengalami gangguan. Coba lagi beberapa saat lagi.";
+              return;
+            }
+            if (!res.ok || !res.body || !res.body.success || !res.body.token || !res.body.user) {
+              this.loginError = (res.body && res.body.message) || "Username atau password salah.";
+              return;
+            }
+            this.authToken = res.body.token;
+            this.authUser = res.body.user;
+            saveStoredSession(this.authToken, this.authUser);
+            this.loginPassword = "";
+            this.tab = "ringkasan";
+            this.dismissM2Msg();
+            await this.loadAll();
+          } catch (_) {
+            this.loginError = "Gagal terhubung ke server autentikasi. Periksa koneksi jaringan lalu coba lagi.";
+          } finally {
+            this.loginBusy = false;
+          }
+        },
+        registerAccount: async function () {
+          if (this.loginBusy) return;
+          this.loginBusy = true;
+          this.loginError = "";
+          this.loginNotice = "";
+          this.loginSuccess = "";
+          try {
+            const res = await postJson("/api/auth/register", {
+              username: this.registerForm.username,
+              email: this.registerForm.email,
+              password: this.registerForm.password,
+              role: this.registerForm.role,
+            });
+            if (res.status === 404) {
+              this.loginError = "Server pendaftaran belum aktif. Jalankan server utama bersama dengan perintah: cargo run -p soil_server";
+              return;
+            }
+            if (!res.ok || !res.body || !res.body.success || !res.body.token || !res.body.user) {
+              this.loginError = (res.body && res.body.message) || "Pendaftaran gagal.";
+              return;
+            }
+            this.authToken = res.body.token;
+            this.authUser = res.body.user;
+            saveStoredSession(this.authToken, this.authUser);
+            this.registerForm = { username: "", email: "", password: "", role: "Operator" };
+            this.authMode = "login";
+            this.tab = "ringkasan";
+            this.dismissM2Msg();
+            await this.loadAll();
+          } catch (_) {
+            this.loginError = "Gagal terhubung ke server registrasi. Periksa koneksi jaringan lalu coba lagi.";
+          } finally {
+            this.loginBusy = false;
+          }
+        },
+        resetPassword: async function () {
+          if (this.loginBusy) return;
+          this.loginBusy = true;
+          this.loginError = "";
+          this.loginNotice = "";
+          this.loginSuccess = "";
+          try {
+            const res = await postJson("/api/auth/forgot-password", {
+              username: this.forgotForm.username,
+              email: this.forgotForm.email,
+              new_password: this.forgotForm.new_password,
+            });
+            if (res.status === 404) {
+              this.loginError = "Server belum aktif. Jalankan server utama bersama dengan perintah: cargo run -p soil_server";
+              return;
+            }
+            if (!res.ok || !res.body || !res.body.success) {
+              this.loginError = (res.body && res.body.message) || "Gagal memperbarui password.";
+              return;
+            }
+            this.loginUsername = this.forgotForm.username;
+            this.loginPassword = "";
+            this.forgotForm = { username: "", email: "", new_password: "" };
+            this.authMode = "login";
+            this.loginSuccess = res.body.message || "Password berhasil diperbarui. Silakan masuk.";
+          } catch (_) {
+            this.loginError = "Gagal terhubung ke server. Periksa koneksi jaringan lalu coba lagi.";
+          } finally {
+            this.loginBusy = false;
+          }
+        },
+        logout: async function (silent, notice) {
+          const tok = this.authToken;
+          if (tok && tok !== "demo" && !silent) {
+            try {
+              await postJson("/api/auth/logout", {}, tok);
+            } catch (_) {
+              /* abaikan error jaringan saat logout */
+            }
+          }
+          if (tok === "demo") this.demoAvailable = true;
+          this.authToken = "";
+          this.authUser = null;
+          this.confirmDialog = null;
+          this.devices = [];
+          this.overview = null;
+          this.alerts = [];
+          this.latestByDevice = {};
+          this.healthByDevice = {};
+          this.m2State = { network_online: true, devices: [], offline_buffer: [], users: [] };
+          this.loaded = false;
+          this.error = "";
+          this.errorDetail = "";
+          this.loginError = "";
+          this.loginSuccess = "";
+          this.loginNotice = notice || "";
+          this.dismissM2Msg();
+          saveStoredSession("", null);
+        },
+        showM2Msg: function (msg, type) {
+          if (this._m2ToastTimer) clearTimeout(this._m2ToastTimer);
+          this.m2Msg = msg;
+          this.m2MsgType = type || "ok";
+          if (this.m2MsgType === "ok") {
+            this._m2ToastTimer = setTimeout(() => {
+              this.m2Msg = "";
+            }, 5000);
+          }
+        },
+        dismissM2Msg: function () {
+          if (this._m2ToastTimer) clearTimeout(this._m2ToastTimer);
+          this.m2Msg = "";
+        },
+        isSelfUser: function (u) {
+          return Boolean(this.authUser && u && u.username === this.authUser.username);
+        },
+        cancelConfirm: function () {
+          if (this.m2Busy) return;
+          this.confirmDialog = null;
+        },
+        executeConfirm: async function () {
+          if (!this.confirmDialog || typeof this.confirmDialog.onConfirm !== "function") return;
+          const fn = this.confirmDialog.onConfirm;
+          this.confirmDialog = null;
+          await fn();
+        },
+        syncM2Drafts: function (st) {
+          const iDrafts = {};
+          const oDrafts = {};
+          (st.devices || []).forEach((d) => {
+            iDrafts[d.id] = d.sampling_interval_sec;
+            oDrafts[d.id] = d.owner || "";
+          });
+          const rDrafts = {};
+          (st.users || []).forEach((u) => {
+            rDrafts[u.username] = u.role;
+          });
+          if (!this.regForm.owner_username && st.users && st.users.length) {
+            this.regForm.owner_username = st.users[0].username;
+          }
+          this.intervalDrafts = iDrafts;
+          this.ownerDrafts = oDrafts;
+          this.roleDrafts = rDrafts;
+        },
+        runM2Action: async function (url, payload) {
+          this.m2Busy = true;
+          this.dismissM2Msg();
+          try {
+            const res = await postJson(url, payload, this.authToken);
+            if (res.status === 401) {
+              await this.logout(true, "Sesi Anda telah berakhir. Silakan masuk kembali.");
+              return false;
+            }
+            const msg = (res.body && res.body.message) || (res.ok ? "Perubahan berhasil disimpan." : "Permintaan gagal diproses.");
+            this.showM2Msg(msg, res.ok ? "ok" : "error");
+            if (res.ok) await this.loadAll();
+            return res.ok;
+          } catch (_) {
+            this.showM2Msg("Gagal menghubungi server. Periksa koneksi jaringan lalu coba lagi.", "error");
+            return false;
+          } finally {
+            this.m2Busy = false;
+          }
+        },
+        saveInterval: function (dev) {
+          const sec = Number(this.intervalDrafts[dev.id]);
+          this.runM2Action("/api/devices/interval", { device_id: dev.id, interval_sec: sec });
+        },
+        changeOwner: function (dev) {
+          const nextOwner = this.ownerDrafts[dev.id] || "";
+          this.runM2Action("/api/devices/owner", {
+            device_id: dev.id,
+            new_owner_username: nextOwner,
+          });
+        },
+        requestRemoveDevice: function (dev) {
+          this.confirmDialog = {
+            title: "Hapus Perangkat " + dev.nama + "?",
+            message: "Token perangkat " + dev.id + " akan dicabut, pemetaan petak dilepas, dan tindakan ini tidak dapat dibatalkan.",
+            confirmLabel: "Ya, Hapus Perangkat",
+            onConfirm: () => this.runM2Action("/api/devices/delete", { device_id: dev.id }),
+          };
+        },
+        registerDevice: async function () {
+          const f = this.regForm;
+          const cleanId = String(f.device_id || "").trim();
+          const cleanName = String(f.nama || "").trim() || cleanId;
+          if (!cleanId) {
+            this.showM2Msg("Kode Alat wajib diisi.", "error");
+            return;
+          }
+          const cleanPlotId = String(f.plot_id || "").trim() ||
+            ("PLOT-" + cleanId.toUpperCase().replace(/[^A-Z0-9-]+/g, "-"));
+          const cleanPlotName = String(f.plot_name || "").trim() || ("Lahan " + cleanName);
+          const cleanPlant = String(f.plant || "").trim() || "tanaman gambut";
+          const owner = f.owner_username ||
+            (this.m2State.users && this.m2State.users.length ? this.m2State.users[0].username : "");
+          const ok = await this.runM2Action("/api/devices/register", {
+            device_id: cleanId,
+            nama: cleanName,
+            tipe: String(f.tipe || "").trim() || "ESP32 + Wi-Fi HTTP",
+            initial_interval_sec: Number(f.initial_interval_sec) || 15,
+            owner_username: owner,
+            plot_meta: {
+              plot_id: cleanPlotId,
+              name: cleanPlotName,
+              latitude: -2.21,
+              longitude: 113.92,
+              area_ha: Number(f.area_ha) || 1.0,
+              plant: cleanPlant,
+            },
+          });
+          if (ok) {
+            const nextNum = (this.m2State.devices ? this.m2State.devices.length : 1) + 1;
+            this.regForm.device_id = "esp32-gambut-0" + nextNum;
+            this.regForm.nama = "Alat Sensor Blok " + String.fromCharCode(64 + Math.min(nextNum, 26));
+            this.regForm.plot_id = "";
+            this.regForm.plot_name = "Lahan Gambut Blok " + String.fromCharCode(64 + Math.min(nextNum, 26));
+          }
+        },
+        addUser: async function () {
+          const ok = await this.runM2Action("/api/users/add", {
+            username: this.newUserForm.username,
+            email: this.newUserForm.email || null,
+            password: this.newUserForm.password,
+            role: this.newUserForm.role,
+          });
+          if (ok) {
+            this.newUserForm.username = "";
+            this.newUserForm.email = "";
+            this.newUserForm.password = "";
+          }
+        },
+        changeUserRole: function (u) {
+          if (this.isSelfUser(u)) {
+            this.showM2Msg("Tidak dapat mengubah peran akun Anda sendiri yang sedang aktif.", "error");
+            return;
+          }
+          this.runM2Action("/api/users/role", {
+            username: u.username,
+            new_role: this.roleDrafts[u.username] || u.role,
+          });
+        },
+        requestRemoveUser: function (u) {
+          if (this.isSelfUser(u)) {
+            this.showM2Msg("Tidak dapat menghapus akun Anda sendiri yang sedang aktif.", "error");
+            return;
+          }
+          this.confirmDialog = {
+            title: "Hapus Pengguna " + u.username + "?",
+            message: "Akun dengan peran " + this.roleLabel(u.role) + " ini akan dihapus permanen dan sesi aktifnya dihentikan.",
+            confirmLabel: "Ya, Hapus Pengguna",
+            onConfirm: () => this.runM2Action("/api/users/delete", { username: u.username }),
+          };
+        },
+        selectAlertPreset: function (key) {
+          const found = ALERT_PRESETS.find(function (p) { return p.key === key; });
+          if (!found) return;
+          this.alertPreset = key;
+          const now = new Date();
+          const start = new Date(now.getTime() - found.hours * 3600000);
+          this.maxDateTime = toInputValue(now);
+          this.alertFromInput = toInputValue(start);
+          this.alertToInput = toInputValue(now);
+        },
+        selectRangePreset: function (key) {
+          this.rangePreset = key;
+          if (key === "custom") {
+            this.customRangeOpen = true;
+            return;
+          }
+          this.customRangeOpen = false;
+          const win = computePresetWindow(key, Date.now());
+          if (!win) return;
+          this.maxDateTime = toInputValue(win.to);
+          this.fromInput = toInputValue(win.from);
+          this.toInput = toInputValue(win.to);
+          this.rangeFrom = win.from.toISOString();
+          this.rangeTo = win.to.toISOString();
+          if (this.tab === "detail") this.loadDetail();
+          if (this.tab === "banding") this.loadCompare();
+          if (this.tab === "analisis") this.loadAnalysis();
+        },
+        applyRange: function () {
+          if (this.rangeError) return;
+          const from = parseInputDate(this.fromInput);
+          const to = parseInputDate(this.toInput);
+          if (!from || !to) return;
+          this.rangePreset = "custom";
+          this.rangeFrom = from.toISOString();
+          this.rangeTo = to.toISOString();
+          if (this.tab === "detail") this.loadDetail();
+          if (this.tab === "banding") this.loadCompare();
+          if (this.tab === "analisis") this.loadAnalysis();
+        },
+        openDevice: function (deviceId) {
+          this._openingDevice = true;
+          this.detailSeries = null;
+          this.selectedDeviceId = deviceId;
+          this.tab = "detail";
+          this.sidebarOpen = false;
+          this.dismissM2Msg();
+          this.$nextTick(() => {
+            this._openingDevice = false;
+            this.loadDetail();
+            this.renderActiveChart();
+          });
+        },
+        setTab: function (key) {
+          this.tab = key;
+          this.sidebarOpen = false;
+          this.dismissM2Msg();
+        },
+        toggleTheme: function () {
+          this.theme = this.theme === "dark" ? "light" : "dark";
+          document.documentElement.dataset.theme = this.theme;
+          try {
+            window.localStorage.setItem(THEME_KEY, this.theme);
+          } catch (_) {
+            /* abaikan jika localStorage tidak tersedia */
+          }
+          this.scheduleRender();
+        },
+
+        loadAll: async function (opts) {
+          if (!this.authToken || !this.authUser) return;
+          const silent = Boolean(opts && opts.silent);
+          const token = ++this._loadToken;
+          this.maxDateTime = toInputValue(new Date());
+          if (!silent) {
+            this.error = "";
+            this.errorDetail = "";
+            this.allPending += 1;
+            this.startBusy();
+          }
+          try {
+            const alertsFrom = new Date(Date.now() - MAX_RANGE_DAYS * 24 * 3600 * 1000).toISOString();
+            const tok = this.authToken;
+            const m2Promise = tok === "demo"
+              ? Promise.resolve(null)
+              : fetchJson("/api/state", true, tok);
+            const results = await Promise.all([
+              fetchJson("/api/v1/devices", false, tok),
+              fetchJson("/api/v1/overview?hours=24", false, tok),
+              fetchJson("/api/v1/alerts?from=" + encodeURIComponent(alertsFrom) + "&dedupe_secs=1800", false, tok),
+              m2Promise,
+            ]);
+            if (token !== this._loadToken) return;
+
+            let devices = Array.isArray(results[0]) ? results[0] : [];
+            let overview = results[1] || null;
+            let alerts = Array.isArray(results[2]) ? results[2] : [];
+            if (results[3]) {
+              this.m2State = results[3];
+              if (results[3].current_user) {
+                this.authUser = results[3].current_user;
+                saveStoredSession(this.authToken, this.authUser);
+              }
+              if (!silent) this.syncM2Drafts(results[3]);
+              const allowedIds = (results[3].devices || []).map(function (d) {
+                return String(d.id || "").toLowerCase();
+              });
+              devices = devices.filter(function (d) {
+                const id = String(d.device_id || "").toLowerCase();
+                const ext = String(d.external_id || "").toLowerCase();
+                return allowedIds.indexOf(id) !== -1 || (ext && allowedIds.indexOf(ext) !== -1);
+              });
+              const allowedPlots = devices
+                .map(function (d) { return d.plot_id; })
+                .filter(Boolean);
+              if (overview && Array.isArray(overview.plots)) {
+                overview = Object.assign({}, overview, {
+                  plots: overview.plots.filter(function (p) {
+                    return p && p.plot && allowedPlots.indexOf(p.plot.plot_id) !== -1;
+                  }),
+                });
+              }
+              alerts = alerts.filter(function (a) {
+                return a && allowedPlots.indexOf(a.plot_id) !== -1;
+              });
+            }
+            this.devices = devices;
+            this.overview = overview;
+            this.alerts = alerts;
+
+            const stillThere = devices.some((d) => d.device_id === this.selectedDeviceId);
+            if (!stillThere) this.selectedDeviceId = devices.length ? devices[0].device_id : "";
+            this.updatedAt = (this.overview && this.overview.generated_at) || new Date().toISOString();
+            if (silent) {
+              this.error = "";
+              this.errorDetail = "";
+            }
+
+            await this.loadDeviceStats(token);
+            if (token !== this._loadToken) return;
+            if (this.tab === "detail" && devices.length) await this.loadDetail({ silent: silent });
+            if (this.tab === "banding" && devices.length) await this.loadCompare({ silent: silent });
+            if (this.tab === "analisis" && devices.length) await this.loadAnalysis({ silent: silent });
+            if (this.tab === "pakar" && this.expertSubTab === "overview") await this.loadExpertOverview(silent);
+            if (this.tab === "plugins") await this.loadPlugins(silent);
+          } catch (error) {
+            if (error && error.status === 401) {
+              await this.logout(true, "Sesi Anda telah berakhir. Silakan masuk kembali.");
+              return;
+            }
+            if (token === this._loadToken && !silent) {
+              this.error = (error && (error.userMessage || error.message)) || "Terjadi kesalahan saat memuat data.";
+              this.errorDetail = (error && error.technicalDetail) || "";
+            }
+          } finally {
+            if (!silent) {
+              this.allPending = Math.max(0, this.allPending - 1);
+              this.endBusy();
+            }
+            if (token === this._loadToken) this.loaded = true;
+          }
+        },
+
+        loadDeviceStats: async function (token) {
+          const devices = this.devices.slice();
+          const tok = this.authToken;
+          const latestEntries = await Promise.all(devices.map(async (device) => {
+            try {
+              const latest = await fetchJson("/api/v1/devices/" + encodeURIComponent(device.device_id) + "/latest", true, tok);
+              return [device.device_id, latest];
+            } catch (_) {
+              return [device.device_id, null];
+            }
+          }));
+          const healthEntries = await Promise.all(devices.map(async (device) => {
+            try {
+              const health = await fetchJson("/api/v1/devices/" + encodeURIComponent(device.device_id) + "/health", true, tok);
+              return [device.device_id, health];
+            } catch (_) {
+              return [device.device_id, null];
+            }
+          }));
+          if (token !== this._loadToken) return;
+          this.latestByDevice = Object.fromEntries(latestEntries);
+          this.healthByDevice = Object.fromEntries(healthEntries);
+        },
+
+        loadDetail: async function (opts) {
+          const silent = Boolean(opts && opts.silent);
+          if (!this.selectedDeviceId || !this.authToken) {
+            this.detailSeries = null;
+            this.scheduleRender();
+            return;
+          }
+          const token = ++this._detailToken;
+          const deviceId = this.selectedDeviceId;
+          const param = this.selectedParam;
+          const from = this.rangeFrom;
+          const to = this.rangeTo;
+
+          if (!silent) {
+            this.detailSeries = null;
+            this.error = "";
+            this.startBusy();
+          }
+          try {
+            const series = await fetchJson(
+              "/api/v1/devices/" + encodeURIComponent(deviceId) + "/series?param=" + param +
+              "&from=" + encodeURIComponent(from) + "&to=" + encodeURIComponent(to),
+              true,
+              this.authToken
+            );
+            if (token !== this._detailToken) return;
+            this.detailSeries = series;
+          } catch (error) {
+            if (token === this._detailToken && !silent) {
+              this.detailSeries = null;
+              this.error = (error && (error.userMessage || error.message)) || "Gagal memuat riwayat data.";
+              this.errorDetail = (error && error.technicalDetail) || "";
+            }
+          } finally {
+            if (!silent) this.endBusy();
+            if (token === this._detailToken) this.scheduleRender();
+          }
+        },
+
+        loadCompare: async function (opts) {
+          const silent = Boolean(opts && opts.silent);
+          if (!this.devices.length || !this.authToken) {
+            this.compareSeries = {};
+            return;
+          }
+          const token = ++this._compareToken;
+          const param = this.compareParam;
+          const from = this.rangeFrom;
+          const to = this.rangeTo;
+          const seriesQuery = "param=" + param + "&from=" + encodeURIComponent(from) +
+            "&to=" + encodeURIComponent(to);
+
+          if (!silent) {
+            this.compareSeries = {};
+            this.error = "";
+            this.startBusy();
+          }
+          try {
+            const tok = this.authToken;
+            const results = await Promise.all(this.devices.map(async (device) => {
+              try {
+                const series = await fetchJson(
+                  "/api/v1/devices/" + encodeURIComponent(device.device_id) + "/series?" + seriesQuery,
+                  true,
+                  tok
+                );
+                return [device.device_id, series];
+              } catch (_) {
+                return [device.device_id, null];
+              }
+            }));
+            if (token !== this._compareToken) return;
+            this.compareSeries = Object.fromEntries(results);
+          } catch (error) {
+            if (token === this._compareToken && !silent) {
+              this.error = (error && (error.userMessage || error.message)) || "Gagal memuat data perbandingan.";
+              this.errorDetail = (error && error.technicalDetail) || "";
+            }
+          } finally {
+            if (!silent) this.endBusy();
+            if (token === this._compareToken) this.scheduleRender();
+          }
+        },
+
+        loadAnalysis: async function (opts) {
+          const silent = Boolean(opts && opts.silent);
+          if (!this.selectedDeviceId || !this.authToken) {
+            this.analysisData = null;
+            this.forecastData = null;
+            this.prescriptionData = null;
+            this.analysisSeries = null;
+            return;
+          }
+          if (!silent) {
+            this.analysisError = "";
+            this.analysisErrorDetail = "";
+            this.forecastError = "";
+            this.prescriptionError = "";
+            this.analysisLoading = true;
+            this.startBusy();
+          }
+          const qs = "?from=" + encodeURIComponent(this.rangeFrom) +
+            "&to=" + encodeURIComponent(this.rangeTo);
+          const seriesQs = "?param=" + encodeURIComponent(this.analysisChartParam) +
+            "&from=" + encodeURIComponent(this.rangeFrom) +
+            "&to=" + encodeURIComponent(this.rangeTo);
+          const base = "/api/v1/devices/" + encodeURIComponent(this.selectedDeviceId);
+          const tok = this.authToken;
+          try {
+            const settled = await Promise.allSettled([
+              fetchJson(base + "/analysis" + qs, false, tok),
+              fetchJson(base + "/forecast" + qs, true, tok),
+              fetchJson(base + "/prescription" + qs, true, tok),
+              fetchJson(base + "/series" + seriesQs, true, tok),
+            ]);
+            if (settled[0].status === "rejected") throw settled[0].reason;
+            this.analysisData = settled[0].value;
+            if (settled[1].status === "fulfilled") {
+              this.forecastData = settled[1].value;
+              this.forecastError = "";
+            } else if (!silent) {
+              this.forecastData = null;
+              const fErr = settled[1].reason;
+              this.forecastError = (fErr && (fErr.userMessage || fErr.message)) || "Prakiraan sementara tidak tersedia.";
+            }
+            if (settled[2].status === "fulfilled") {
+              this.prescriptionData = settled[2].value;
+              this.prescriptionError = "";
+            } else if (!silent) {
+              this.prescriptionData = null;
+              const pErr = settled[2].reason;
+              this.prescriptionError = (pErr && (pErr.userMessage || pErr.message)) || "Rekomendasi sementara tidak tersedia.";
+            }
+            if (settled[3].status === "fulfilled") {
+              this.analysisSeries = settled[3].value;
+            } else if (!silent) {
+              this.analysisSeries = null;
+            }
+            if (typeof this.loadExpertOverview === "function" && (!this.expertRecommendations || !this.expertRecommendations.length)) {
+              this.loadExpertOverview({ silent: true });
+            }
+          } catch (error) {
+            if (!silent) {
+              this.analysisData = null;
+              this.forecastData = null;
+              this.prescriptionData = null;
+              this.analysisSeries = null;
+              this.analysisError = (error && (error.userMessage || error.message)) || "Gagal memuat hasil analisis tanah.";
+              this.analysisErrorDetail = (error && error.technicalDetail) || "";
+            }
+          } finally {
+            if (!silent) {
+              this.analysisLoading = false;
+              this.endBusy();
+            }
+            this.scheduleRender();
+          }
+        },
+        loadAnalysisSeriesOnly: async function () {
+          if (!this.selectedDeviceId || !this.authToken) {
+            this.analysisSeries = null;
+            return;
+          }
+          const qs = "?param=" + encodeURIComponent(this.analysisChartParam) +
+            "&from=" + encodeURIComponent(this.rangeFrom) +
+            "&to=" + encodeURIComponent(this.rangeTo);
+          try {
+            this.analysisSeries = await fetchJson(
+              "/api/v1/devices/" + encodeURIComponent(this.selectedDeviceId) + "/series" + qs,
+              true,
+              this.authToken
+            );
+          } catch (_) {
+            this.analysisSeries = null;
+          } finally {
+            this.scheduleRender();
+          }
+        },
+        setAnalysisChartParam: function (key) {
+          if (this.analysisChartParam === key) return;
+          this.analysisChartParam = key;
+          this.loadAnalysisSeriesOnly();
+        },
+        setAnalysisChartMode: function (mode) {
+          this.analysisChartMode = mode;
+          this.scheduleRender();
+        },
+
+        sqiMeta: function (category) {
+          const key = String(category || "").toLowerCase();
+          const map = {
+            excellent: { cls: "ok", text: "Sangat Baik", color: "#16a34a" },
+            good: { cls: "ok", text: "Baik", color: "#0d9488" },
+            moderate: { cls: "warn", text: "Sedang", color: "#d97706" },
+            critical: { cls: "bad", text: "Kritis", color: "#dc2626" },
+          };
+          return map[key] || { cls: "info", text: category || "Info", color: "#2563eb" };
+        },
+        isNum: isNum,
+        formatNumber: formatNumber,
+        riskLabel: function (kind) {
+          const labels = {
+            waterlogging: "Genangan",
+            dryness: "Kekeringan",
+            ph_shift: "Pergeseran pH",
+            ec_anomaly: "Anomali EC",
+          };
+          return labels[kind] || String(kind || "-");
+        },
+        riskLevelMeta: function (level) {
+          const map = {
+            low: { cls: "ok", text: "Rendah", color: "#16a34a" },
+            medium: { cls: "warn", text: "Sedang", color: "#d97706" },
+            high: { cls: "high", text: "Tinggi", color: "#ea580c" },
+            critical: { cls: "bad", text: "Kritis", color: "#dc2626" },
+          };
+          return map[level] || { cls: "info", text: String(level || "-"), color: "#2563eb" };
+        },
+        dominantRiskMeta: function (risk) {
+          if (!risk) return { text: "Tidak ada risiko dominan", cls: "none", empty: true };
+          const scorePct = this.pct(risk.score);
+          if (scorePct <= 0) return { text: "Tidak ada risiko dominan", cls: "none", empty: true };
+          const label = this.riskLabel(risk.kind) + " " + scorePct + "%";
+          if (scorePct >= 60) return { text: label, cls: "bad", empty: false };
+          if (scorePct >= 30) return { text: label, cls: "warn", empty: false };
+          return { text: label, cls: "none", empty: false };
+        },
+        formatParamRange: formatParamRange,
+        localizeExpertText: localizeExpertText,
+        slopeUnit: function (key) {
+          const units = {
+            moisture: "%/jam",
+            temperature: "\u00b0C/jam",
+            npk: "%/jam",
+            ph: "pH/jam",
+            ec: "mS/cm/jam",
+          };
+          return units[key] || "/jam";
+        },
+        shortId: shortId,
+        trendDirectionMeta: function (dir) {
+          return TREND_TXT[dir] || TREND_TXT.stable;
+        },
+        paramLabel: function (key) {
+          return PARAM[key] ? PARAM[key].label : String(key || "-");
+        },
+        pct: function (v) {
+          return isNum(v) ? clampPct(v * 100) : 0;
+        },
+        formatSigned: formatSigned,
+        healthFor: function (device) {
+          if (!device) return EMPTY_HEALTH;
+          return this.healthByDevice[device.device_id] || EMPTY_HEALTH;
+        },
+        latestFor: function (device) {
+          return device ? this.latestByDevice[device.device_id] || null : null;
+        },
+        devicesForPlot: function (plotId) {
+          if (!plotId) return [];
+          return this.devices.filter(function (device) { return device.plot_id === plotId; });
+        },
+        plotNameFor: function (plotId) {
+          if (!plotId) return "\u2014";
+          const plot = this.plotsById[plotId];
+          return plot ? plot.name : "Plot " + shortId(plotId);
+        },
+        externalId: function (device) {
+          return device && device.external_id ? device.external_id : "\u2014";
+        },
+        coordinates: function (device) {
+          if (!device) return "\u2014";
+          const plot = device.plot_id ? this.plotsById[device.plot_id] : null;
+          const lat = isNum(device.latitude) ? device.latitude : plot && isNum(plot.latitude) ? plot.latitude : null;
+          const lng = isNum(device.longitude) ? device.longitude : plot && isNum(plot.longitude) ? plot.longitude : null;
+          return formatCoord(lat, lng);
+        },
+        plantName: function (device) {
+          if (!device) return "\u2014";
+          const plot = device.plot_id ? this.plotsById[device.plot_id] : null;
+          return formatPlantLabel(device.plant || (plot && plot.plant) || "");
+        },
+        formatPlantLabel: formatPlantLabel,
+        localizeText: localizeText,
+        localizeAlertMessage: localizeAlertMessage,
+        healthReason: function (row) {
+          return healthReasonText(row);
+        },
+        formatDateTime: formatDateTime,
+        timeAgo: timeAgo,
+        formatValue: formatValue,
+        formatArea: formatArea,
+        thresholdText: thresholdText,
+        alertLevelMeta: alertLevelMeta,
+        alertFirstDeviceId: function (alert) {
+          const list = this.devicesForPlot(alert && alert.plot_id);
+          return list.length ? list[0].device_id : "";
+        },
+        alertDeviceLabel: function (alert) {
+          const names = this.devicesForPlot(alert.plot_id).map(function (device) { return device.name; });
+          return names.length ? names.join(", ") : "Perangkat belum tertaut";
+        },
+        axisLabel: function (iso, compact) {
+          return axisLabel(iso, this.rangeInfo.hours, compact);
+        },
+        deviceColor: function (deviceId) {
+          const index = this.devices.findIndex(function (d) { return d.device_id === deviceId; });
+          return DEV_COLORS[(index >= 0 ? index : 0) % DEV_COLORS.length];
+        },
+        scheduleRender: function () {
+          this.$nextTick(() => this.renderActiveChart());
+        },
+        renderActiveChart: function () {
+          if (this.tab === "detail") this.renderHistoryChart();
+          else if (this.tab === "banding") this.renderCompareChart();
+          else if (this.tab === "analisis") this.renderForecastFanChartView();
+        },
+        renderForecastFanChartView: function () {
+          const el = this.$refs.forecastChart;
+          if (!el || !this.forecastData) return;
+          if (this._forecastChart && this._forecastChart.getDom && this._forecastChart.getDom() !== el) {
+            this._forecastChart.dispose();
+            this._forecastChart = null;
+          }
+          this._forecastChart = renderForecastFanChart(el, this._forecastChart, {
+            forecast: this.forecastData,
+            series: this.analysisSeries,
+            anomalies: this.analysisData ? this.analysisData.anomalies : [],
+            paramKey: this.analysisChartParam,
+            mode: this.analysisChartMode,
+            spanHours: this.rangeInfo.hours,
+            isDark: this.isDark,
+          });
+        },
+        renderHistoryChart: function () {
+          const canvas = this.$refs.historyChart;
+          if (!canvas) return;
+          if (this._historyChart) {
+            this._historyChart.destroy();
+            this._historyChart = null;
+          }
+          const buckets = this.detailSeries && Array.isArray(this.detailSeries.buckets)
+            ? this.detailSeries.buckets : [];
+          if (!buckets.some((bucket) => isNum(bucket.mean))) return;
+          if (!window.Chart) {
+            this.error = "Pustaka grafik gagal dimuat. Periksa koneksi jaringan lalu muat ulang halaman.";
+            return;
+          }
+          this._historyChart = createHistoryChart(canvas, {
+            buckets: buckets,
+            paramKey: this.selectedParam,
+            spanHours: this.rangeInfo.hours,
+            isDark: this.isDark,
+          });
+        },
+        renderCompareChart: function () {
+          const canvas = this.$refs.compareChart;
+          if (!canvas) return;
+          if (this._compareChart) {
+            this._compareChart.destroy();
+            this._compareChart = null;
+          }
+          const devices = this.devices.slice();
+          if (!devices.length) return;
+          if (!window.Chart) {
+            this.error = "Pustaka grafik gagal dimuat. Periksa koneksi jaringan lalu muat ulang halaman.";
+            return;
+          }
+          this._compareChart = createCompareChart(canvas, {
+            devices: devices,
+            compareSeries: this.compareSeries,
+            paramKey: this.compareParam,
+            spanHours: this.rangeInfo.hours,
+            isDark: this.isDark,
+            deviceColor: (id) => this.deviceColor(id),
+          });
+        },
+      },
+      expertMethods,
+      pluginsMethods
+    ),
+  }).mount("#app");
 }
-
-/* RENDER NAVIGASI */
-function setView(viewName) {
-  state.view = viewName;
-  ["devices", "compare", "alerts"].forEach((v) => {
-    $(`view-${v}`).hidden = v !== viewName;
-  });
-  document.querySelectorAll("#nav .nav-btn").forEach((b) => {
-    b.classList.toggle("on", b.dataset.view === viewName);
-  });
-
-  if (viewName === "devices") {
-    const dev = state.selectedDevice && state.devices.find((d) => d.device_id === state.selectedDevice);
-    $("devices-grid-view").hidden = Boolean(dev);
-    $("device-detail-view").hidden = !dev;
-    $("crumb").innerHTML = dev
-      ? `My Device <span>›</span> <b>${esc(dev.name)} (${shortId(dev.device_id)})</b>`
-      : `My Device <span>›</span> <b>Device Dashboard</b>`;
-    if (dev) renderDetail();
-    else renderDeviceGrid();
-  } else if (viewName === "compare") {
-    $("crumb").innerHTML = `Smart Soil IoT <span>›</span> <b>Perbandingan Antar-Device</b>`;
-    muatPerbandingan(false).then(renderCompare).catch((e) => tampilkanBanner(e.message, true));
-  } else if (viewName === "alerts") {
-    $("crumb").innerHTML = `Smart Soil IoT <span>›</span> <b>Riwayat Peringatan</b>`;
-    renderAlerts();
-  }
-}
-
-/* RENDER 1A: DAFTAR DEVICE (FOKUS NAMA & ID DEVICE) */
-function renderDeviceGrid() {
-  const plots = plotMap();
-  const onlineCnt = state.devices.filter((d) => (state.deviceHealth[d.device_id] || {}).status === "online").length;
-  const issueCnt = state.devices.length - onlineCnt;
-  const alerts = state.overview ? state.overview.alerts : [];
-  const activeAlertCnt = alerts.filter((a) => ALERT_LEVEL[a.level] >= 1 && !state.done.has(kunciAlert(a))).length;
-
-  $("summaryPills").innerHTML = `
-    ${tag("ok", `${onlineCnt}/${state.devices.length} Device Online`)}
-    ${tag(activeAlertCnt ? "warn" : "none", `${activeAlertCnt} Peringatan`)}
-  `;
-  $("cntAll").textContent = state.devices.length;
-  $("cntOn").textContent = onlineCnt;
-  $("cntIssue").textContent = issueCnt;
-
-  document.querySelectorAll("#devPills .pill").forEach((b) => {
-    b.classList.toggle("on", b.dataset.pill === state.pill);
-  });
-
-  const q = $("inpSearch").value.trim().toLowerCase();
-  const stFilter = $("selStatus").value;
-
-  const list = state.devices.filter((d) => {
-    const h = state.deviceHealth[d.device_id] || { status: "no_data" };
-    if (state.pill === "online" && h.status !== "online") return false;
-    if (state.pill === "issue" && h.status === "online") return false;
-    if (stFilter !== "all" && h.status !== stFilter) return false;
-    if (!q) return true;
-    const pName = d.plot_id && plots[d.plot_id] ? plots[d.plot_id].name : "";
-    const hay = `${d.name} ${d.device_id} ${d.region || ""} ${d.plant || ""} ${pName}`.toLowerCase();
-    return hay.includes(q);
-  });
-
-  $("deviceList").innerHTML = list.length
-    ? list.map((d) => {
-        const h = state.deviceHealth[d.device_id] || { status: "no_data", score: 0, last_seen: null };
-        const st = STATUS[h.status] || STATUS.no_data;
-        const skor = Math.round((h.score || 0) * 100);
-        const bc = skor < 40 ? LEVEL_COL[2] : skor < 70 ? LEVEL_COL[1] : LEVEL_COL[0];
-        const pMeta = d.plot_id ? plots[d.plot_id] : null;
-        const petakInfo = pMeta ? pMeta.name : (d.plot_id ? shortId(d.plot_id) : "-");
-
-        return `<div class="dev-card" data-dev="${esc(d.device_id)}" tabindex="0" role="button">
-          <div>
-            <div class="dev-name">${esc(d.name)}</div>
-            <span class="dev-id-badge">ID: ${esc(d.device_id)}</span>
-          </div>
-          <div class="dev-meta">
-            <span>Lokasi: ${esc(d.region || "-")} · Petak: ${esc(petakInfo)}${d.plant ? " (" + esc(d.plant) + ")" : ""}</span>
-            <span>Last Seen: ${esc(lalu(h.last_seen))}</span>
-          </div>
-          <div class="dev-foot">
-            <div class="health-mini"><div class="health-bar"><i style="width:${skor}%;background:${bc}"></i></div><span>${skor}%</span></div>
-            ${tag(st.cls, st.text)}
-          </div>
-        </div>`;
-      }).join("")
-    : `<div class="empty">Tidak ada perangkat yang sesuai filter.</div>`;
-}
-
-/* RENDER 1B: DETAIL DEVICE */
-function renderDetail() {
-  const dev = state.devices.find((d) => d.device_id === state.selectedDevice);
-  if (!dev) return;
-  const plots = plotMap();
-  const pMeta = dev.plot_id ? plots[dev.plot_id] : null;
-  const h = state.deviceHealth[dev.device_id] || { status: "no_data", score: 0, sample_count: 0, unusable_ratio: 0, last_seen: null };
-  const r = state.deviceLatest[dev.device_id];
-  const st = STATUS[h.status] || STATUS.no_data;
-  const qBadge = r && QUALITY_LABEL[r.quality] ? tag(QUALITY_LABEL[r.quality].cls, QUALITY_LABEL[r.quality].text) : tag("none", "Belum ada data");
-  const npkBadge = r && NPK_CAT[r.npk_category] ? tag(NPK_CAT[r.npk_category].cls, NPK_CAT[r.npk_category].text) : "";
-
-  $("selDeviceDetail").innerHTML = state.devices
-    .map((d) => `<option value="${esc(d.device_id)}">${esc(d.name)} (${shortId(d.device_id)})</option>`)
-    .join("");
-  $("selDeviceDetail").value = dev.device_id;
-
-  $("detTitle").textContent = dev.name;
-  $("detIdLine").innerHTML = `Device ID: <code>${esc(dev.device_id)}</code>`;
-  $("detSub").textContent = r ? `Pembacaan layak pakai terakhir: ${waktu(r.ts)}` : "Belum ada pembacaan layak pakai";
-  $("detBadges").innerHTML = `${tag(st.cls, st.text)} ${qBadge} ${npkBadge}`;
-
-  $("kpi").innerHTML = PARAM_KEYS.map((k) => {
-    const c = PARAM[k];
-    const val = r ? r[c.field] : null;
-    if (!has(val)) {
-      return `<div class="kpi-card">
-        <div class="k-lbl">${esc(c.label)}</div>
-        <div class="k-unit">${c.unit ? "(" + esc(c.unit) + ")" : "&nbsp;"}</div>
-        <div class="k-val">-</div>
-        <div class="k-bar"><i style="width:0%"></i></div>
-        ${tag("none", "Kosong")}
-      </div>`;
-    }
-    const lv = levelOf(k, val, r);
-    const badge = k === "npk" && r && NPK_CAT[r.npk_category]
-      ? tag(NPK_CAT[r.npk_category].cls, NPK_CAT[r.npk_category].text)
-      : tag(LEVEL_CLS[lv], LEVEL_TXT[lv]);
-    const pct = k === "moisture" || k === "npk" ? Math.min(100, Math.max(5, val)) : k === "ph" ? (val / 14) * 100 : 75;
-
-    return `<div class="kpi-card">
-      <div class="k-lbl">${esc(c.label)}</div>
-      <div class="k-unit">${c.unit ? "(" + esc(c.unit) + ")" : "(skala pH)"}</div>
-      <div class="k-val">${Number(val).toFixed(c.dec).replace(".", ",")}</div>
-      <div class="k-bar"><i style="width:${pct}%;background:${LEVEL_COL[lv]}"></i></div>
-      ${badge}
-    </div>`;
-  }).join("");
-
-  $("detailChips").innerHTML = PARAM_KEYS.map((k) =>
-    `<button type="button" role="tab" data-dp="${k}" aria-selected="${k === state.detailParam}">${esc(PARAM[k].label)}</button>`
-  ).join("");
-
-  const ch = state.detailSeries ? state.detailSeries.change : null;
-  const trendBadge = ch
-    ? tag(ch.direction === "stable" ? "ok" : "info", `Tren: ${TREND_TXT[ch.direction] || ch.direction} (${ch.delta >= 0 ? "+" : ""}${ch.delta.toFixed(PARAM[state.detailParam].dec)} ${PARAM[state.detailParam].unit})`)
-    : tag("none", "Belum ada tren");
-  $("detailChartMeta").innerHTML = `${trendBadge} <span>Perangkat: <b>${esc(dev.name)}</b> · Parameter: <b>${esc(PARAM[state.detailParam].label)}</b></span>`;
-
-  const buckets = state.detailSeries ? state.detailSeries.buckets : [];
-  drawLineChart($("detailChart"), state.detailParam, [{ color: PARAM[state.detailParam].color, buckets }], state.fromMs, state.toMs, true, 270);
-
-  const skor = Math.round((h.score || 0) * 100);
-  const coords = has(dev.latitude) && has(dev.longitude) ? `${dev.latitude}, ${dev.longitude}` : "-";
-  $("sensorInfo").innerHTML = `
-    <div class="info-title">Sensor Info</div>
-    <div class="info-list">
-      <div class="info-row"><span>Nama Device</span><b>${esc(dev.name)}</b></div>
-      <div class="info-row"><span>Device ID</span><code>${esc(dev.device_id)}</code></div>
-      <div class="info-row"><span>Status</span>${tag(st.cls, st.text)}</div>
-      <div class="info-row"><span>Kesehatan Sensor</span><b>${skor}%</b></div>
-      <div class="info-row"><span>Kualitas Bacaan</span>${qBadge}</div>
-      <div class="info-row"><span>Wilayah</span><b>${esc(dev.region || "-")}</b></div>
-      <div class="info-row"><span>Petak Lahan</span><b>${esc(pMeta ? pMeta.name : (dev.plot_id || "-"))}</b></div>
-      <div class="info-row"><span>Tanaman</span><b>${esc(dev.plant || (pMeta && pMeta.plant) || "-")}</b></div>
-      <div class="info-row"><span>Koordinat</span><b>${esc(coords)}</b></div>
-      <div class="info-row"><span>Sampel (24 jam)</span><b>${h.sample_count} data</b></div>
-      <div class="info-row"><span>Data Bermasalah</span><b>${Math.round((h.unusable_ratio || 0) * 100)}%</b></div>
-      <div class="info-row"><span>Terakhir Kirim</span><b>${esc(lalu(h.last_seen))}</b></div>
-    </div>`;
-}
-
-/* RENDER 2: PERBANDINGAN (HALUS + BERPUSAT PADA DEVICE) */
-function renderCompare() {
-  document.querySelectorAll("#cmpModeTabs .pill").forEach((b) => {
-    b.classList.toggle("on", b.dataset.cmode === state.cmpMode);
-  });
-  $("cmp-device-panel").hidden = state.cmpMode !== "device";
-  $("cmp-plot-panel").hidden = state.cmpMode !== "plot";
-
-  if (state.cmpMode === "plot") {
-    if (!$("selPlotParam").options.length) {
-      $("selPlotParam").innerHTML = PARAM_KEYS.map((k) => `<option value="${k}">${esc(PARAM[k].label)}</option>`).join("");
-    }
-    renderPlotCompare();
-    return;
-  }
-
-  const chipItems = PARAM_KEYS.map((k) => [k, `${PARAM[k].label}${PARAM[k].unit ? " (" + PARAM[k].unit + ")" : ""}`]);
-  chipItems.push(["all", "Semua (5 Grafik)"]);
-  $("cmpParamChips").innerHTML = chipItems
-    .map(([k, lbl]) => `<button type="button" role="tab" data-cp="${k}" aria-selected="${k === state.cmpParam}">${esc(lbl)}</button>`)
-    .join("");
-
-  if (!state.devices.length) {
-    $("cmpDevicesCharts").innerHTML = `<div class="empty">Belum ada perangkat untuk dibandingkan.</div>`;
-    return;
-  }
-
-  const keysToShow = state.cmpParam === "all" ? PARAM_KEYS : [state.cmpParam];
-  $("cmpDevicesCharts").className = keysToShow.length === 1 ? "cmp-grid single" : "cmp-grid";
-  const devMap = Object.fromEntries(state.devices.map((d) => [d.device_id, d]));
-
-  $("cmpDevicesCharts").innerHTML = keysToShow.map((k) => {
-    const c = PARAM[k];
-    const stats = state.compareStats[k] || [];
-    const legend = state.devices
-      .map((d) => `<span><i style="background:${deviceColor(d.device_id)}"></i>${esc(d.name)} (${shortId(d.device_id)})</span>`)
-      .join("");
-    const rows = stats.map((st) => {
-      const dev = devMap[st.device_id];
-      return `<div class="cmp-row">
-        <span><b>${esc(st.device_name)}</b> <code style="font-size:11px;color:#787168">${shortId(st.device_id)}</code></span>
-        <span>Terbaru: <b>${fmt(k, st.latest)}</b> · Rata²: ${fmt(k, st.mean)} · Min: ${fmt(k, st.min)} · Max: ${fmt(k, st.max)} (${st.count} data)</span>
-      </div>`;
-    }).join("");
-
-    return `<div class="cmp-card">
-      <h3>${esc(c.label)}${c.unit ? " (" + esc(c.unit) + ")" : ""}</h3>
-      <div class="legend">${legend}</div>
-      <div class="scroll"><canvas id="cchart-${k}" height="${keysToShow.length === 1 ? 260 : 210}"></canvas></div>
-      <div class="cmp-stats">${rows}</div>
-    </div>`;
-  }).join("");
-
-  requestAnimationFrame(() => {
-    keysToShow.forEach((k) => {
-      const perDev = state.compareSeries[k] || {};
-      const seriesList = state.devices.map((d) => ({
-        color: deviceColor(d.device_id),
-        buckets: perDev[d.device_id] ? perDev[d.device_id].buckets : [],
-      }));
-      drawLineChart($(`cchart-${k}`), k, seriesList, state.cmpFromMs, state.cmpToMs, false, keysToShow.length === 1 ? 260 : 210);
-    });
-  });
-}
-
-function renderPlotCompare() {
-  const plots = state.overview ? state.overview.plots : [];
-  if (!plots.length) {
-    $("bars").innerHTML = `<div class="empty">Belum ada data petak.</div>`;
-    return;
-  }
-  const k = $("selPlotParam").value || "moisture";
-  const vals = plots.map((p) => ({
-    n: p.plot.name,
-    v: p.latest ? p.latest[PARAM[k].field] : null,
-    r: p.latest,
-  }));
-  const mx = Math.max(1e-9, ...vals.filter((x) => has(x.v)).map((x) => Math.abs(x.v)));
-  $("bars").innerHTML = vals.map((x) => `<div class="b">
-    <span class="n" title="${esc(x.n)}">${esc(x.n)}</span>
-    <div class="t"><div class="f" style="width:${has(x.v) ? (Math.abs(x.v) / mx) * 100 : 0}%;background:${has(x.v) ? LEVEL_COL[levelOf(k, x.v, x.r)] : "#d6d0c7"}"></div></div>
-    <span class="v">${fmt(k, x.v)}</span>
-  </div>`).join("");
-}
-
-/* RENDER 3: PERINGATAN */
-function renderAlerts() {
-  document.querySelectorAll("#alertTabs .pill").forEach((b) => {
-    b.classList.toggle("on", Number(b.dataset.lvl) === state.alertMinLevel);
-  });
-  const plots = plotMap();
-  const byPlot = devicesByPlot();
-  const alerts = state.overview ? state.overview.alerts : [];
-  const rows = alerts.filter((a) => ALERT_LEVEL[a.level] >= state.alertMinLevel);
-
-  $("alertBody").innerHTML = rows.length
-    ? rows.map((a, i) => {
-        const key = kunciAlert(a), done = state.done.has(key), l = ALERT_LEVEL[a.level], pv = a.provenance;
-        const devs = byPlot[a.plot_id] || [];
-        const devTxt = devs.length ? devs.map((d) => `${d.name} (${shortId(d.device_id)})`).join(", ") : "-";
-        const pName = plots[a.plot_id] ? plots[a.plot_id].name : shortId(a.plot_id);
-        const cls = l === 2 ? "bad" : l === 1 ? "warn" : "info";
-        return `<tr>
-          <td>${i + 1}</td>
-          <td>${esc(waktu(a.ts))}</td>
-          <td><b>${esc(devTxt)}</b><div style="font-size:12px;color:#787168">Petak: ${esc(pName)}</div></td>
-          <td title="${esc(pv.source + " v" + pv.version + " · " + pv.method)}">${esc(a.message)}</td>
-          <td>${tag(cls, ALERT_NAME[l])}</td>
-          <td><button type="button" class="btn-ghost" data-ack="${esc(key)}">${done ? "Selesai ✓" : "Tandai"}</button></td>
-        </tr>`;
-      }).join("")
-    : `<tr><td colspan="6" class="empty">Tidak ada peringatan pada pilihan ini.</td></tr>`;
-}
-
-/* GAMBAR GRAFIK GARIS */
-function drawLineChart(cv, paramKey, seriesList, fromMs, toMs, showThresholds, H) {
-  if (!cv) return;
-  const dpr = window.devicePixelRatio || 1;
-  const W = Math.max(300, cv.clientWidth || 520);
-  cv.width = W * dpr;
-  cv.height = H * dpr;
-  const g = cv.getContext("2d");
-  g.scale(dpr, dpr);
-  g.clearRect(0, 0, W, H);
-
-  const c = PARAM[paramKey];
-  const allVals = seriesList.flatMap((s) => s.buckets.map((b) => b.mean)).filter(has);
-  if (!allVals.length) {
-    g.fillStyle = "#787168";
-    g.font = "13px system-ui";
-    g.textAlign = "center";
-    g.fillText("Belum ada data pada rentang tanggal & jam ini", W / 2, H / 2);
-    return;
-  }
-
-  const batas = showThresholds
-    ? [[c.lowBad, LEVEL_COL[2], "Bahaya"], [c.lowWarn, LEVEL_COL[1], "Waspada"], [c.highWarn, LEVEL_COL[1], "Waspada"], [c.highBad, LEVEL_COL[2], "Bahaya"]].filter(([v]) => v != null)
-    : [];
-  const scaleVals = allVals.concat(batas.map(([v]) => v));
-  let min = Math.min(...scaleVals), max = Math.max(...scaleVals);
-  const pad = (max - min) * 0.12 || 1;
-  min -= pad; max += pad;
-
-  const L = 48, R = 16, T = 12, B = 30;
-  const w = W - L - R, h = H - T - B;
-  const spanMs = Math.max(1, toMs - fromMs);
-  const X = (ms) => L + Math.max(0, Math.min(1, (ms - fromMs) / spanMs)) * w;
-  const Y = (v) => T + (1 - (v - min) / (max - min)) * h;
-
-  g.font = "11px system-ui";
-  g.lineWidth = 1;
-  for (let i = 0; i <= 3; i++) {
-    const v = min + ((max - min) * i) / 3, y = Y(v);
-    g.strokeStyle = "#ece7df";
-    g.beginPath(); g.moveTo(L, y); g.lineTo(W - R, y); g.stroke();
-    g.fillStyle = "#787168"; g.textAlign = "right";
-    g.fillText(v.toFixed(c.dec), L - 6, y + 4);
-  }
-
-  batas.forEach(([v, col, txt]) => {
-    const y = Y(v);
-    g.setLineDash([5, 4]); g.strokeStyle = col;
-    g.beginPath(); g.moveTo(L, y); g.lineTo(W - R, y); g.stroke();
-    g.setLineDash([]); g.fillStyle = col; g.textAlign = "left";
-    g.fillText(txt, L + 4, y - 4);
-  });
-
-  g.fillStyle = "#787168"; g.textAlign = "center";
-  [0, 0.5, 1].forEach((f) => {
-    const d = new Date(fromMs + f * spanMs);
-    const lbl = d.toLocaleString("id-ID", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
-    g.fillText(lbl, L + f * w, H - 8);
-  });
-
-  seriesList.forEach((s) => {
-    const pts = s.buckets.filter((b) => has(b.mean)).map((b) => ({ x: X(new Date(b.start).getTime()), y: Y(b.mean) }));
-    if (!pts.length) return;
-    g.strokeStyle = s.color; g.fillStyle = s.color; g.lineWidth = 2.5; g.lineJoin = "round";
-    g.beginPath();
-    pts.forEach((p, idx) => (idx === 0 ? g.moveTo(p.x, p.y) : g.lineTo(p.x, p.y)));
-    g.stroke();
-    pts.forEach((p) => { g.beginPath(); g.arc(p.x, p.y, 2.8, 0, Math.PI * 2); g.fill(); });
-  });
-}
-
-function renderAll() {
-  if (state.view === "devices") {
-    if (state.selectedDevice) renderDetail();
-    else renderDeviceGrid();
-  } else if (state.view === "compare") {
-    renderCompare();
-  } else if (state.view === "alerts") {
-    renderAlerts();
-  }
-}
-
-async function bukaDevice(id) {
-  state.selectedDevice = id;
-  try {
-    await muatDetailSeries();
-  } catch (e) {
-    tampilkanBanner(e.message, true);
-  }
-  setView("devices");
-}
-
-/* EVENT LISTENERS */
-$("nav").addEventListener("click", (e) => {
-  const btn = e.target.closest(".nav-btn[data-view]");
-  if (!btn) return;
-  if (btn.dataset.view === "devices") state.selectedDevice = null;
-  setView(btn.dataset.view);
-});
-
-$("btnBack").onclick = () => {
-  state.selectedDevice = null;
-  setView("devices");
-};
-
-$("selDeviceDetail").onchange = (e) => bukaDevice(e.target.value);
-$("btnMuat").onclick = () => muatSemua(false);
-$("inpSearch").oninput = () => renderDeviceGrid();
-$("selStatus").onchange = () => renderDeviceGrid();
-$("selPlotParam").onchange = () => renderPlotCompare();
-
-$("btnTerapkan").onclick = () => {
-  try {
-    const [fMs, tMs] = bacaInputTanggal($("inpFrom"), $("inpTo"));
-    state.fromMs = fMs;
-    state.toMs = tMs;
-    document.querySelectorAll(".q-btn").forEach((b) => b.classList.remove("on"));
-    muatDetailSeries().then(renderDetail).catch((e) => tampilkanBanner(e.message, true));
-  } catch (e) {
-    tampilkanBanner(e.message, true);
-  }
-};
-
-$("btnCmpTerapkan").onclick = () => {
-  try {
-    const [fMs, tMs] = bacaInputTanggal($("cmpFrom"), $("cmpTo"));
-    state.cmpFromMs = fMs;
-    state.cmpToMs = tMs;
-    document.querySelectorAll(".q-cmp").forEach((b) => b.classList.remove("on"));
-    muatPerbandingan(true).then(renderCompare).catch((e) => tampilkanBanner(e.message, true));
-  } catch (e) {
-    tampilkanBanner(e.message, true);
-  }
-};
-
-document.addEventListener("click", (e) => {
-  const pill = e.target.closest("#devPills .pill[data-pill]");
-  if (pill) { state.pill = pill.dataset.pill; renderDeviceGrid(); return; }
-
-  const card = e.target.closest(".dev-card[data-dev]");
-  if (card) { bukaDevice(card.dataset.dev); return; }
-
-  const qBtn = e.target.closest(".q-btn[data-hours]");
-  if (qBtn) {
-    const jam = Number(qBtn.dataset.hours);
-    const now = Date.now();
-    state.fromMs = now - jam * 3600 * 1000;
-    state.toMs = now;
-    isiInputTanggal($("inpFrom"), $("inpTo"), state.fromMs, state.toMs);
-    document.querySelectorAll(".q-btn").forEach((b) => b.classList.toggle("on", b === qBtn));
-    muatDetailSeries().then(renderDetail).catch((err) => tampilkanBanner(err.message, true));
-    return;
-  }
-
-  const qCmp = e.target.closest(".q-cmp[data-hours]");
-  if (qCmp) {
-    const jam = Number(qCmp.dataset.hours);
-    const now = Date.now();
-    state.cmpFromMs = now - jam * 3600 * 1000;
-    state.cmpToMs = now;
-    isiInputTanggal($("cmpFrom"), $("cmpTo"), state.cmpFromMs, state.cmpToMs);
-    document.querySelectorAll(".q-cmp").forEach((b) => b.classList.toggle("on", b === qCmp));
-    muatPerbandingan(true).then(renderCompare).catch((err) => tampilkanBanner(err.message, true));
-    return;
-  }
-
-  const chip = e.target.closest("#detailChips button[data-dp]");
-  if (chip) {
-    state.detailParam = chip.dataset.dp;
-    muatDetailSeries().then(renderDetail).catch((err) => tampilkanBanner(err.message, true));
-    return;
-  }
-
-  const cMode = e.target.closest("#cmpModeTabs .pill[data-cmode]");
-  if (cMode) {
-    state.cmpMode = cMode.dataset.cmode;
-    muatPerbandingan(false).then(renderCompare).catch((err) => tampilkanBanner(err.message, true));
-    return;
-  }
-
-  const cChip = e.target.closest("#cmpParamChips button[data-cp]");
-  if (cChip) {
-    state.cmpParam = cChip.dataset.cp;
-    muatPerbandingan(false).then(renderCompare).catch((err) => tampilkanBanner(err.message, true));
-    return;
-  }
-
-  const aTab = e.target.closest("#alertTabs .pill[data-lvl]");
-  if (aTab) { state.alertMinLevel = Number(aTab.dataset.lvl); renderAlerts(); return; }
-
-  const ack = e.target.closest("button[data-ack]");
-  if (ack) {
-    const key = ack.dataset.ack;
-    state.done.has(key) ? state.done.delete(key) : state.done.add(key);
-    renderAlerts();
-  }
-});
-
-document.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" || e.key === " ") {
-    const card = e.target.closest(".dev-card[data-dev]");
-    if (card) { e.preventDefault(); bukaDevice(card.dataset.dev); }
-  }
-});
-
-let resizeTimer = null;
-window.addEventListener("resize", () => {
-  clearTimeout(resizeTimer);
-  resizeTimer = setTimeout(() => renderAll(), 120);
-});
-
-isiInputTanggal($("inpFrom"), $("inpTo"), state.fromMs, state.toMs);
-isiInputTanggal($("cmpFrom"), $("cmpTo"), state.cmpFromMs, state.cmpToMs);
-setView("devices");
-muatSemua(false);
-setInterval(() => muatSemua(true), 60000);

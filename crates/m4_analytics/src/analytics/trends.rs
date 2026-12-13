@@ -41,15 +41,21 @@ fn linear_regression_slope(points: &[(DateTime<Utc>, f64)]) -> Option<f64> {
     slope.is_finite().then_some(slope)
 }
 
-/// Menghitung kemiringan regresi linear kelembapan terhadap waktu.
+/// Menghitung kemiringan regresi linear kelembapan terhadap waktu (*Ordinary Least Squares*).
 ///
-/// Hasil dinyatakan dalam persentase kelembapan per jam (`%/jam`). Nilai
-/// negatif menunjukkan pengeringan, sedangkan nilai positif menunjukkan
-/// peningkatan kelembapan. Titik harus diberikan dalam urutan waktu dan tidak
-/// diurutkan atau dimutasi oleh fungsi.
+/// Wrapper publik atas `linear_regression_slope` yang mengekspresikan laju pengeringan
+/// tanah dalam persentase kelembapan per jam (`%/jam`). Nilai negatif menunjukkan
+/// pengeringan, sedangkan nilai positif menunjukkan peningkatan kelembapan. Titik harus
+/// diberikan dalam urutan waktu dan tidak diurutkan atau dimutasi oleh fungsi.
+///
+/// Alur perhitungan OLS (Hyndman & Athanasopoulos, 2021, *Forecasting: Principles and
+/// Practice*, 3rd ed.):
+/// 1. Konversi setiap timestamp menjadi selisih jam `x_i` terhadap sampel pertama.
+/// 2. Hitung rata-rata waktu `mean_x` dan rata-rata nilai `mean_y`.
+/// 3. Hitung `slope = Σ((x_i - mean_x)(y_i - mean_y)) / Σ((x_i - mean_x)²)`.
 ///
 /// Mengembalikan `None` jika jumlah titik kurang dari dua, semua timestamp
-/// identik, atau ada nilai waktu/kelembapan non-finite.
+/// identik (`Σ(x_i - mean_x)² == 0`), atau ada nilai waktu/kelembapan non-finite.
 pub fn drying_rate_regression(points: &[(DateTime<Utc>, f64)]) -> Option<f64> {
     linear_regression_slope(points)
 }
@@ -68,12 +74,29 @@ pub fn slope_per_hour(points: &[(DateTime<Utc>, f32)]) -> Option<f32> {
     slope.is_finite().then_some(slope)
 }
 
-/// Ambang sensitivitas perubahan per jam untuk mengklasifikasikan arah tren
+/// Ambang sensitivitas perubahan per jam (*deadband* noise) untuk mengklasifikasikan arah tren
 /// pada masing-masing parameter tanah.
+///
+/// Setiap parameter dipisahkan secara eksplisit karena memiliki satuan dan resolusi fisik berbeda:
+/// - `Moisture` (`0.5 %/jam`): skala 0–100% VWC; perubahan < 0.5%/jam setara noise fluktuasi
+///   sensor kapasitif/TDR standar (~±1–2% VWC; FAO-56 / spesifikasi sensor tanah IoT).
+/// - `Temperature` (`0.5 °C/jam`): perubahan < 0.5 °C/jam berada dalam pita resolusi & drift
+///   termal harian sensor suhu tanah (mis. DS18B20 ±0.5 °C).
+/// - `Npk` (`0.5 %/jam`): skala persentase/indeks hara makro 0–100; deadband 0.5/jam mereduksi
+///   fluktuasi pembacaan sensor NPK tanah.
+/// - `Ph` (`0.05 unit pH/jam`): rentang biologis pH sangat sempit (0–14, efektif 3.5–8.0) dan
+///   bersifat logaritmik (Brady & Weil, 2016), sehingga pergeseran 0.05/jam (0.6 unit/12 jam)
+///   sudah bermakna secara agronomis.
+/// - `Ec` (`0.05 mS/cm/jam`): rentang operasional EC umumnya 0–4 mS/cm (FAO-29, Ayers &
+///   Westcot, 1985), sehingga perubahan 0.05 mS/cm/jam (0.6 mS/cm dalam 12 jam) cukup
+///   signifikan untuk menandai tren akumulasi garam atau pencucian hara.
 pub fn trend_threshold(param: Parameter) -> f32 {
     match param {
-        Parameter::Moisture | Parameter::Temperature | Parameter::Npk => 0.5,
-        Parameter::Ph | Parameter::Ec => 0.05,
+        Parameter::Moisture => 0.5,
+        Parameter::Temperature => 0.5,
+        Parameter::Npk => 0.5,
+        Parameter::Ph => 0.05,
+        Parameter::Ec => 0.05,
     }
 }
 
@@ -82,6 +105,13 @@ pub fn trend_threshold(param: Parameter) -> f32 {
 /// Menghitung kemiringan regresi linear per jam dan mengklasifikasikan arahnya
 /// menjadi `Rising`, `Falling`, atau `Stable` berdasarkan ambang sensitivitas
 /// parameter yang bersangkutan.
+///
+/// Penggunaan di sistem:
+/// - Dipanggil oleh `pipeline::process_soil_pipeline` untuk setiap parameter terpantau
+///   dan disimpan ke `AnalysisResult.trends`.
+/// - Hasil klasifikasi `TrendDirection` (`Rising`/`Falling`/`Stable`) dikonsumsi oleh
+///   `presentation.rs` untuk ringkasan status lahan serta diselaraskan dengan proyeksi
+///   `analytics::forecast`.
 pub fn evaluate_trend(
     param: Parameter,
     points: &[(DateTime<Utc>, f32)],

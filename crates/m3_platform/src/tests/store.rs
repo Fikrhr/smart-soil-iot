@@ -117,8 +117,6 @@ fn plots_are_listed_by_name() {
     for name in ["Petak B", "Petak A"] {
         let meta = PlotMeta::from_new(NewPlot {
             name: name.into(),
-            latitude: None,
-            longitude: None,
             area_ha: None,
             plant: None,
         })
@@ -211,8 +209,6 @@ fn new_device(name: &str, external: Option<&str>) -> crate::devices::NewDevice {
         external_id: external.map(str::to_string),
         name: name.into(),
         region: Some("Samarinda".into()),
-        latitude: Some(-0.5),
-        longitude: Some(117.15),
         plot_id: None,
         plant: None,
     }

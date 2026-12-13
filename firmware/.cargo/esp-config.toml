@@ -1,3 +1,10 @@
 # Keep user/runtime configuration values in this file.
 [env]
-ESP_LOG="info"
+ESP_LOG = "info"
+# Isi SSID & password Wi-Fi serta alamat server HTTP Modul 2 sebelum flash ke ESP32:
+WIFI_SSID = ""
+WIFI_PASS = ""
+M2_HOST = "192.168.1.100"
+M2_PORT = "8080"
+M2_PATH = "/api/v1/m2/snapshot"
+DEVICE_ID = "esp32-gambut-01"

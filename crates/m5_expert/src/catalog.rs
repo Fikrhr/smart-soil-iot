@@ -50,7 +50,7 @@ impl PlantCatalog for InMemoryPlantCatalog {
         guard.insert(profile.plant_id.clone(), profile);
         Ok(())
     }
-
+    //assign plot
     async fn assign_plot(&self, plot_id: PlotId, plant_id: PlantId) -> Result<()> {
         {
             let plants = self
