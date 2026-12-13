@@ -65,7 +65,7 @@ Satu workspace Rust, enam modul, enam kelompok.
 ```
 M1 validasi -> M2 transport -> M3 simpan -> M4 analitik -> M5 pakar tanaman -> M3 tampil
                                               ^                 ^
-                                              +---- M6: M4 dan M5 didaftarkan sebagai plugin
+                                              +---- M6 sebagai plugin
 ```
 
 | Modul | Crate | Peran | Kelompok |
