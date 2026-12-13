@@ -50,14 +50,6 @@ impl RangeValidator {
             bounds: PhysicalBounds::default(),
         }
     }
-
-    /// Membuat `RangeValidator` dengan profil `calibration` dan batas fisik kustom.
-    pub fn with_bounds(calibration: Calibration, bounds: PhysicalBounds) -> Self {
-        Self {
-            calibration,
-            bounds,
-        }
-    }
 }
 
 impl ReadingValidator for RangeValidator {
@@ -435,22 +427,5 @@ mod tests {
         assert_eq!(r1.quality, QualityFlag::Calibrating);
         assert_eq!(r2.quality, QualityFlag::Calibrating);
         assert_eq!(r3.quality, QualityFlag::Good);
-    }
-
-    /// Memastikan preset konversi legacy ESP32 mengubah `µS/cm -> mS/cm` dan indeks `0..300 -> %`.
-    #[test]
-    fn esp32_preset_converts_ec_and_npk_units() {
-        let v = RangeValidator::new(Calibration::esp32_gateway_default());
-        let sample = RawReading {
-            ec_raw: 500.0,  // 500 uS/cm -> 0.5 mS/cm
-            npk_raw: 150.0, // indeks 150/300 -> 50% (Ideal)
-            ..raw(72.0, 3.8)
-        };
-
-        let r = v.validate(&sample, PlotId::new()).unwrap();
-        assert_eq!(r.quality, QualityFlag::Good);
-        assert!((r.ec_ms_cm - 0.5).abs() < 1e-5);
-        assert!((r.npk_pct - 50.0).abs() < 1e-4);
-        assert_eq!(r.npk_category, NutrientCategory::Ideal);
     }
 }

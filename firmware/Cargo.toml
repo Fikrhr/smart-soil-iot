@@ -22,7 +22,6 @@ smoltcp = { version = "0.12.0", default-features = false, features = [
 ] }
 
 esp-bootloader-esp-idf = { version = "0.6.0", features = ["esp32", "log-04"] }
-log                    = "0.4.27"
 
 critical-section = "1.2.0"
 esp-backtrace = { version = "0.20.0", features = [

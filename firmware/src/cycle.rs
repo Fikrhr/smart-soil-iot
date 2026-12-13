@@ -111,14 +111,6 @@ impl CycleState {
             Phase::Cooldown => self,
         }
     }
-
-    /// Memeriksa apakah sensor DS18B20 pada state saat ini siap dibaca.
-    pub const fn can_read_ds18b20(&self) -> bool {
-        match self.phase {
-            Phase::Measuring { ds18b20_ready, .. } => ds18b20_ready,
-            Phase::Cooldown => false,
-        }
-    }
 }
 
 /// Menghitung transisi murni selama fase `Phase::Measuring`.

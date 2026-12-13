@@ -159,36 +159,6 @@ impl Default for Calibration {
 }
 
 impl Calibration {
-    /// Preset konversi satuan untuk payload gateway ESP32 format *legacy* yang masih mengirim
-    /// indeks NPK rentang `0..=300` dan EC dalam satuan `µS/cm`.
-    ///
-    /// Dasar konstanta konversi:
-    /// - `npk.gain = 1.0 / 3.0`: normalisasi linear (*min-max scaling*) dari indeks komposit
-    ///   3 kategori sensor NPK serial (`too_little: 0..100`, `ideal: 100..200`, `too_much: 200..300`,
-    ///   total rentang `0..300`) ke skala kontrak `0..=100%` (`y = x / 300 * 100 = x / 3.0`).
-    /// - `ec.gain = 0.001`: konversi satuan SI baku dari mikrosiemens per sentimeter (`µS/cm`)
-    ///   ke milisiemens per sentimeter (`mS/cm`), yakni `1 mS/cm = 1000 µS/cm`
-    ///   (Referensi: BIPM, *SI Brochure*, 9th ed., 2019; `docs/module-contracts.md`).
-    ///
-    /// Catatan: Firmware ESP32 versi terbaru (`firmware/src/protocol.rs`) sudah mengirim
-    /// `npk_pct` (`0..100%`) dan `ec_ms_cm` (`mS/cm`), sehingga gunakan `Calibration::default()`
-    /// untuk firmware terbaru agar tidak terjadi pembagian ganda.
-    pub fn esp32_gateway_default() -> Self {
-        Self {
-            npk: Linear {
-                gain: 1.0 / 3.0,
-                offset: 0.0,
-            },
-            ec: Linear {
-                gain: 0.001,
-                offset: 0.0,
-            },
-            // moisture, temperature, dan ph memakai Linear::IDENTITY (gain = 1.0, offset = 0.0)
-            // karena satuannya sudah sesuai kontrak.
-            ..Self::default()
-        }
-    }
-
     /// Menerapkan seluruh kurva kalibrasi linear pada satu `RawReading` secara murni.
     pub fn apply_all(&self, raw: &RawReading) -> CalibratedValues {
         CalibratedValues {
