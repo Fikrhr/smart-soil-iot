@@ -36,7 +36,7 @@ const JS_CHARTS: &str = include_str!("../../../web/js/charts.js");
 const JS_EXPERT: &str = include_str!("../../../web/js/expert.js");
 const JS_PLUGINS: &str = include_str!("../../../web/js/plugins.js");
 
-const DEFAULT_EXPECTED_SECS: i64 = 600;
+const DEFAULT_EXPECTED_SECS: i64 = 30;
 const MAX_RANGE_HOURS: i64 = 24 * 366;
 const DEFAULT_RANGE_HOURS: i64 = 24;
 const DEFAULT_SLOTS: usize = 24;
