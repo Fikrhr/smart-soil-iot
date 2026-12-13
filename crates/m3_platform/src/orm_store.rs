@@ -236,23 +236,25 @@ impl OrmPlatform {
             return Ok(0);
         }
         let now = Utc::now();
-        let mut models = Vec::with_capacity(readings.len());
-        for r in readings {
-            validate_reading(&r)?;
-            validate_integrity(&r, now)?;
-            models.push(reading::ActiveModel {
-                device_id: Set(r.device_id.to_string()),
-                ts_ms: Set(r.ts.timestamp_millis()),
-                plot_id: Set(r.plot_id.to_string()),
-                moisture: Set(f64::from(r.moisture_pct)),
-                temperature: Set(f64::from(r.temperature_c)),
-                ph: Set(f64::from(r.ph)),
-                ec: Set(f64::from(r.ec_ms_cm)),
-                quality: Set(quality_text(r.quality).to_string()),
-                npk_pct: Set(f64::from(r.npk_pct)),
-                npk_category: Set(nutrient_text(r.npk_category).to_string()),
-            });
-        }
+        let models = readings
+            .into_iter()
+            .map(|r| {
+                validate_reading(&r)?;
+                validate_integrity(&r, now)?;
+                Ok(reading::ActiveModel {
+                    device_id: Set(r.device_id.to_string()),
+                    ts_ms: Set(r.ts.timestamp_millis()),
+                    plot_id: Set(r.plot_id.to_string()),
+                    moisture: Set(f64::from(r.moisture_pct)),
+                    temperature: Set(f64::from(r.temperature_c)),
+                    ph: Set(f64::from(r.ph)),
+                    ec: Set(f64::from(r.ec_ms_cm)),
+                    quality: Set(quality_text(r.quality).to_string()),
+                    npk_pct: Set(f64::from(r.npk_pct)),
+                    npk_category: Set(nutrient_text(r.npk_category).to_string()),
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
 
         let total = models.len();
         for chunk in models.chunks(200) {
