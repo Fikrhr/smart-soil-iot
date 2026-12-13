@@ -160,8 +160,9 @@ impl OrmPlatform {
     pub async fn connect(database_url: &str) -> Result<Self> {
         let mut options = ConnectOptions::new(database_url.to_owned());
         options
-            .max_connections(5)
-            .min_connections(1)
+            .max_connections(2)
+            .min_connections(0)
+            .idle_timeout(std::time::Duration::from_secs(20))
             .connect_timeout(std::time::Duration::from_secs(10))
             .acquire_timeout(std::time::Duration::from_secs(15));
         Self::connect_with_options(options).await
