@@ -1062,14 +1062,6 @@
                   <p class="muted small">Proyeksi berbasis EMA + regresi tren dengan pita zona agronomi, ketidakpastian (&radic;h), dan ambang gambut.</p>
                 </div>
                 <div class="m4-head-right">
-                  <div class="segmented" role="group" aria-label="Pilih tata letak grafik analisis">
-                    <button type="button" :class="{ active: analysisViewMode === 'focus' }"
-                      :aria-pressed="analysisViewMode === 'focus' ? 'true' : 'false'"
-                      @click="setAnalysisViewMode('focus')">Fokus 1 Parameter</button>
-                    <button type="button" :class="{ active: analysisViewMode === 'grid' }"
-                      :aria-pressed="analysisViewMode === 'grid' ? 'true' : 'false'"
-                      @click="setAnalysisViewMode('grid')">Grid 2&times;2</button>
-                  </div>
                   <div class="badge-row" v-if="forecastData && forecastData.threshold_etas && forecastData.threshold_etas.length">
                     <span class="tag" v-for="(eta, idx) in forecastData.threshold_etas" :key="idx"
                       :class="eta.estimated_hours <= 24 ? 'bad' : 'warn'">
@@ -1119,6 +1111,18 @@
                       <span class="muted small mono-num">{{ m4Param[pk].unit || 'pH' }}</span>
                     </div>
                     <div :ref="'multiChart_' + pk" class="m4-multi-canvas" role="img" :aria-label="'Grafik sinkron ' + m4Param[pk].label"></div>
+                  </div>
+                </div>
+
+                <div class="m4-view-foot">
+                  <span class="muted small">Tata letak grafik</span>
+                  <div class="m4-view-switch" role="group" aria-label="Pilih tata letak grafik analisis">
+                    <button type="button" :class="{ active: analysisViewMode === 'focus' }"
+                      :aria-pressed="analysisViewMode === 'focus' ? 'true' : 'false'"
+                      @click="setAnalysisViewMode('focus')">Fokus 1 Parameter</button>
+                    <button type="button" :class="{ active: analysisViewMode === 'grid' }"
+                      :aria-pressed="analysisViewMode === 'grid' ? 'true' : 'false'"
+                      @click="setAnalysisViewMode('grid')">Grid 2&times;2</button>
                   </div>
                 </div>
 
