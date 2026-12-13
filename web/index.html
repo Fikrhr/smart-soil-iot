@@ -1082,8 +1082,8 @@
           <details class="card m4-prov-details">
             <summary class="m4-prov-summary">
               <div>
-                <h3>Provenance &amp; Audit Keputusan (M4)</h3>
-                <p class="muted small" style="margin:2px 0 0;">Sumber model, versi, metode komputasi fungsional, dan parameter masukan deterministik.</p>
+                <h3>Jejak Model &amp; Audit Keputusan</h3>
+                <p class="muted small" style="margin:2px 0 0;">Sumber model, versi, metode perhitungan, dan parameter masukan yang dipakai dalam analisis.</p>
               </div>
               <span class="m4-prov-toggle">
                 <span class="m4-prov-closed">Tampilkan detail</span>
@@ -1110,55 +1110,6 @@
             </div>
           </details>
         </div>
-
-        <details class="card m4-prov-details">
-          <summary class="m4-prov-summary">
-            <span class="m4-prov-title">
-              <strong>Provenance &amp; ketidakpastian keputusan</strong>
-              <span class="muted small">Asal-usul data, model, dan waktu pembuatan hasil M4 untuk audit.</span>
-            </span>
-            <span class="muted small nowrap">Lihat detail</span>
-          </summary>
-          <div class="m4-prov-body">
-            <section class="m4-prov-group">
-              <h3>Analisis &amp; risiko</h3>
-              <dl class="meta-list compact">
-                <div class="meta-row"><dt>Source</dt><dd><code>{{ analysisData.provenance.source }}</code></dd></div>
-                <div class="meta-row"><dt>Version</dt><dd>v{{ analysisData.provenance.version }}</dd></div>
-                <div class="meta-row"><dt>Method</dt><dd><code>{{ analysisData.provenance.method }}</code></dd></div>
-                <div class="meta-row"><dt>Generated at</dt><dd>{{ formatDateTime(analysisData.provenance.generated_at) }}</dd></div>
-              </dl>
-              <div class="m4-prov-inputs" v-if="analysisData.provenance.inputs && analysisData.provenance.inputs.length">
-                <span class="m4-risk-title">Input model</span>
-                <div class="m4-chip-list">
-                  <code class="m4-chip" v-for="(inp, i) in analysisData.provenance.inputs" :key="i">{{ inp }}</code>
-                </div>
-              </div>
-            </section>
-
-            <section class="m4-prov-group" v-if="prescriptionData && prescriptionData.provenance">
-              <h3>Rekomendasi tindakan</h3>
-              <dl class="meta-list compact">
-                <div class="meta-row"><dt>Source</dt><dd><code>{{ prescriptionData.provenance.source }}</code></dd></div>
-                <div class="meta-row"><dt>Version</dt><dd>v{{ prescriptionData.provenance.version }}</dd></div>
-                <div class="meta-row"><dt>Method</dt><dd><code>{{ prescriptionData.provenance.method }}</code></dd></div>
-                <div class="meta-row"><dt>Generated at</dt><dd>{{ formatDateTime(prescriptionData.provenance.generated_at) }}</dd></div>
-                <div class="meta-row"><dt>Keyakinan</dt><dd>{{ pct(prescriptionData.confidence) }}%</dd></div>
-              </dl>
-              <div class="m4-prov-inputs" v-if="prescriptionData.provenance.inputs && prescriptionData.provenance.inputs.length">
-                <span class="m4-risk-title">Input model</span>
-                <div class="m4-chip-list">
-                  <code class="m4-chip" v-for="(inp, i) in prescriptionData.provenance.inputs" :key="i">{{ inp }}</code>
-                </div>
-              </div>
-            </section>
-
-            <section class="m4-prov-group" v-if="!prescriptionData">
-              <h3>Rekomendasi tindakan</h3>
-              <p class="muted small">Provenance rekomendasi belum tersedia pada rentang ini.</p>
-            </section>
-          </div>
-        </details>
       </template>
 
       <div v-else class="state-card empty compact">
@@ -1569,10 +1520,7 @@
       <div class="section-head">
         <div>
           <h1>Plugin Manager</h1>
-          <p class="muted">
-            Kelola plugin analitik &amp; model AI dinamis (Modul 6).
-            <template v-if="pluginsRoot"> Folder: <code>{{ pluginsRoot }}</code></template>
-          </p>
+          <p class="muted">Kelola ekstensi analitik dan model prakiraan yang terpasang pada sistem.</p>
         </div>
         <div class="detail-actions">
           <button type="button" class="btn btn-apply" @click="rescanPlugins" :disabled="pluginsBusy">
