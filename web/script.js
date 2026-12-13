@@ -668,18 +668,26 @@ if (!window.Vue) {
 
           let dssVal = "Optimal";
           let dssBadge = { cls: "ok", text: "Sesuai target" };
-          let dssNote = rx
-            ? "Kelembapan " + formatValue("moisture", rx.current_moisture_pct) + " \u00b7 pH " + formatValue("ph", rx.mean_ph)
-            : "Tidak ada tindakan mendesak";
-          if (rx && rx.irrigation) {
+          let dssNote = "Tidak ada tindakan mendesak";
+          if (this.prescriptionError) {
+            dssVal = "Gagal dimuat";
+            dssBadge = { cls: "bad", text: "Error" };
+            dssNote = "Gagal mengambil rekomendasi tindakan";
+          } else if (!rx) {
+            dssVal = "\u2014";
+            dssBadge = { cls: "none", text: "Belum tersedia" };
+            dssNote = "Data preskripsi belum tersedia pada rentang ini";
+          } else if (rx.irrigation) {
             dssVal = formatNumber(rx.irrigation.water_volume_liters_per_m2, 1) + " L/m\u00b2";
             dssBadge = { cls: "warn", text: "Perlu irigasi" };
             dssNote = "Durasi siram " + formatNumber(rx.irrigation.recommended_duration_minutes, 0) +
               " menit \u00b7 pH " + (rx.amendment ? "perlu penyesuaian" : "optimal");
-          } else if (rx && rx.amendment) {
+          } else if (rx.amendment) {
             dssVal = formatNumber(rx.amendment.grams_per_m2, 0) + " g/m\u00b2";
             dssBadge = { cls: "warn", text: "Ameliorasi pH" };
             dssNote = rx.amendment.action_label + " \u00b7 Irigasi cukup";
+          } else {
+            dssNote = "Kelembapan " + formatValue("moisture", rx.current_moisture_pct) + " \u00b7 pH " + formatValue("ph", rx.mean_ph);
           }
 
           const confVal = peak ? peak.confidence : (rx ? rx.confidence : 0);
@@ -721,8 +729,17 @@ if (!window.Vue) {
           h0.forEach(function (p) { baseByParam[p.parameter] = p.baseline_value; });
           const latest = this.selectedLatest;
 
+          const gaugeCfg = {
+            moisture: { min: 0, optLo: 45, optHi: 75, max: 100, label: "Optimal 45\u201375%" },
+            ph: { min: 2, optLo: 3.5, optHi: 5.5, max: 10, label: "Optimal 3,5\u20135,5" },
+            ec: { min: 0, optLo: 0, optHi: 1.0, max: 3.0, label: "Optimal \u2264 1,0 mS/cm" },
+            temperature: { min: 10, optLo: 20, optHi: 32, max: 45, label: "Optimal 20\u201332 \u00b0C" },
+            npk: { min: 0, optLo: 33.3, optHi: 66.6, max: 100, label: "Optimal 33\u201367%" },
+          };
+
           return M4_PARAM_ORDER.map((key) => {
             const cfg = M4_PARAM[key];
+            const g = gaugeCfg[key];
             const t = trendsByParam[key];
             let val = isNum(baseByParam[key]) ? baseByParam[key] : NaN;
             if (!isNum(val) && kv[meanKeyMap[key]] != null) {
@@ -733,16 +750,116 @@ if (!window.Vue) {
             }
             const cellCls = classifyM4Cell(key, val);
             const dotCls = cellCls === "cell-bad" ? "bad" : (cellCls === "cell-warn" ? "warn" : "");
+            const span = Math.max(0.001, g.max - g.min);
+            const optLeftPct = Math.max(0, Math.min(100, ((g.optLo - g.min) / span) * 100));
+            const optWidthPct = Math.max(4, Math.min(100 - optLeftPct, ((g.optHi - g.optLo) / span) * 100));
+            const hasMarker = isNum(val);
+            const markerPct = hasMarker ? Math.max(0, Math.min(100, ((val - g.min) / span) * 100)) : 0;
             return {
               key: key,
               label: cfg.label,
-              valText: isNum(val) ? formatValue(key, val) : "\u2014",
+              valText: hasMarker ? formatValue(key, val) : "\u2014",
               cellCls: cellCls,
               dotCls: dotCls,
               dirText: t ? directionArrowText(t.direction) : "Stabil",
               slopeText: t ? formatSigned(t.slope_per_hour, 3) + " " + cfg.slopeUnit : "\u2014",
+              optLeftPct: optLeftPct,
+              optWidthPct: optWidthPct,
+              markerPct: markerPct,
+              hasMarker: hasMarker,
+              zoneLabel: g.label,
             };
           });
+        },
+        m4SensorFreshness: function () {
+          const h = this.selectedHealth;
+          if (!h) {
+            return { cls: "none", dotCls: "", label: "Status belum tersedia" };
+          }
+          const st = h.status;
+          const ago = h.last_seen ? timeAgo(h.last_seen) : "";
+          if (st === "online") {
+            return { cls: "ok", dotCls: "ok", label: ago ? "Online \u00b7 diperbarui " + ago : "Online" };
+          }
+          if (st === "stale") {
+            return { cls: "warn", dotCls: "warn", label: ago ? "Data lama \u00b7 " + ago : "Data lama" };
+          }
+          if (st === "offline") {
+            return { cls: "bad", dotCls: "bad", label: ago ? "Offline \u00b7 " + ago : "Offline" };
+          }
+          return { cls: "none", dotCls: "", label: "Belum ada data" };
+        },
+        m4AlertBanner: function () {
+          const a = this.analysisData;
+          if (!a) return null;
+          const active = (this.alerts || []).filter(function (al) {
+            return al.level === "critical" || al.level === "warning";
+          });
+          if (!active.length) return null;
+          const local = active.filter(function (al) { return al.plot_id === a.plot_id; });
+          const useList = local.length ? local : active;
+          const crit = useList.filter(function (al) { return al.level === "critical"; }).length;
+          const warn = useList.filter(function (al) { return al.level === "warning"; }).length;
+          return {
+            isCrossPlot: !local.length,
+            critical: crit,
+            warning: warn,
+            isCritical: local.length ? crit > 0 : false,
+            message: localizeAlertMessage(useList[0].message),
+          };
+        },
+        m4ConclusionBanner: function () {
+          const a = this.analysisData;
+          const kpi = this.m4ExecKpi;
+          if (!a || !kpi) return null;
+          const plot = this.plotNameFor(a.plot_id);
+          const rx = this.prescriptionData;
+          const risks = Array.isArray(a.risks) ? a.risks : [];
+          const peak = risks.reduce(function (best, cur) {
+            return !best || cur.score > best.score ? cur : best;
+          }, null);
+          const etas = this.forecastData && Array.isArray(this.forecastData.threshold_etas)
+            ? this.forecastData.threshold_etas : [];
+          const soonEta = etas.length ? etas[0] : null;
+
+          const actions = [];
+          if (rx && rx.irrigation) actions.push("irigasi " + formatNumber(rx.irrigation.water_volume_liters_per_m2, 1) + " L/m\u00b2");
+          if (rx && rx.amendment) actions.push(rx.amendment.action_label.toLowerCase() + " " + formatNumber(rx.amendment.grams_per_m2, 0) + " g/m\u00b2");
+
+          let cls = "ok";
+          let statusPhrase = "dalam kondisi baik";
+          if (kpi.sqiBadge.cls === "bad" || (peak && (peak.level === "critical" || peak.level === "high"))) {
+            cls = "bad";
+            statusPhrase = "dalam kondisi kritis";
+          } else if (kpi.sqiBadge.cls === "warn" || (peak && peak.level === "medium") || actions.length) {
+            cls = "warn";
+            statusPhrase = "memerlukan perhatian";
+          } else if (kpi.sqiBadge.text === "Sangat Baik") {
+            statusPhrase = "dalam kondisi sangat baik";
+          }
+
+          let text = plot + " " + statusPhrase + " (SQI " + kpi.sqiVal + ")";
+          if (peak && this.pct(peak.score) > 0) {
+            text += " dengan risiko dominan " + this.riskLabel(peak.kind).toLowerCase() + " " + this.pct(peak.score) + "%";
+          }
+          if (soonEta) {
+            text += " (ETA " + this.riskLabel(soonEta.kind).toLowerCase() + " ~" + formatNumber(soonEta.estimated_hours, 1) + " jam)";
+          }
+          if (actions.length) {
+            text += " \u2014 disarankan segera lakukan " + actions.join(" & ") + ".";
+          } else if (this.prescriptionError) {
+            text += " \u2014 rekomendasi tindakan belum dapat dimuat.";
+          } else {
+            text += " \u2014 pertahankan kondisi lahan saat ini.";
+          }
+          return { cls: cls, text: text };
+        },
+        m4ExpertReco: function () {
+          const a = this.analysisData;
+          if (!a || !Array.isArray(this.expertRecommendations)) return null;
+          return this.expertRecommendations.find(function (item) {
+            return item.plot_id === a.plot_id;
+          }) || null;
         },
         m4MatrixRows: function () {
           const rep = this.forecastData;
@@ -898,12 +1015,22 @@ if (!window.Vue) {
       if (this.authToken && this.authUser) {
         this.loadAll();
       } else {
-        fetch("/api/v1/devices")
-          .then((res) => {
-            if (res.ok) {
-              this.demoAvailable = true;
-              this.enterDemoMode();
+        fetch("/api/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+        })
+          .then((authRes) => {
+            if (authRes.status !== 404) {
+              this.demoAvailable = false;
+              return;
             }
+            return fetch("/api/v1/devices").then((res) => {
+              if (res.ok) {
+                this.demoAvailable = true;
+                this.enterDemoMode();
+              }
+            });
           })
           .catch(() => {});
       }
@@ -1614,6 +1741,9 @@ if (!window.Vue) {
             } else if (!silent) {
               this.analysisSeries = null;
             }
+            if (typeof this.loadExpertOverview === "function" && (!this.expertRecommendations || !this.expertRecommendations.length)) {
+              this.loadExpertOverview({ silent: true });
+            }
           } catch (error) {
             if (!silent) {
               this.analysisData = null;
@@ -1799,6 +1929,7 @@ if (!window.Vue) {
           this._forecastChart = renderForecastFanChart(el, this._forecastChart, {
             forecast: this.forecastData,
             series: this.analysisSeries,
+            anomalies: this.analysisData ? this.analysisData.anomalies : [],
             paramKey: this.analysisChartParam,
             mode: this.analysisChartMode,
             spanHours: this.rangeInfo.hours,

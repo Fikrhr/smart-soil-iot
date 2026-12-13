@@ -701,6 +701,161 @@
   white-space: nowrap;
 }
 
+.m4-th-sub {
+  display: block;
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  text-transform: none;
+  opacity: 0.85;
+}
+
+.m4-freshness-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.m4-freshness-pill.ok {
+  border-color: color-mix(in srgb, var(--seg-ok) 35%, var(--line));
+  background: color-mix(in srgb, var(--ok-bg) 45%, var(--card));
+}
+
+.m4-freshness-pill.warn {
+  border-color: color-mix(in srgb, var(--seg-warn) 40%, var(--line));
+  background: color-mix(in srgb, var(--warn-bg) 45%, var(--card));
+}
+
+.m4-freshness-pill.bad {
+  border-color: color-mix(in srgb, var(--seg-bad) 45%, var(--line));
+  background: color-mix(in srgb, var(--bad-bg) 45%, var(--card));
+}
+
+.m4-cross-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  opacity: 0.85;
+}
+
+.m4-conclusion-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 15px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: var(--card);
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--text);
+}
+
+.m4-conclusion-banner.ok {
+  border-color: color-mix(in srgb, var(--seg-ok) 35%, var(--line));
+  background: color-mix(in srgb, var(--ok-bg) 35%, var(--card));
+}
+
+.m4-conclusion-banner.warn {
+  border-color: color-mix(in srgb, var(--seg-warn) 42%, var(--line));
+  background: color-mix(in srgb, var(--warn-bg) 40%, var(--card));
+}
+
+.m4-conclusion-banner.bad {
+  border-color: color-mix(in srgb, var(--seg-bad) 45%, var(--line));
+  background: color-mix(in srgb, var(--bad-bg) 42%, var(--card));
+}
+
+.m4-range-gauge {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.m4-range-track {
+  position: relative;
+  height: 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--line-strong) 55%, var(--inset));
+  overflow: visible;
+}
+
+.m4-range-opt {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--seg-ok) 58%, transparent);
+}
+
+.m4-range-marker {
+  position: absolute;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  border: 2px solid var(--card);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.18);
+  background: var(--seg-ok);
+}
+
+.m4-range-marker.warn {
+  background: var(--seg-warn);
+}
+
+.m4-range-marker.bad {
+  background: var(--seg-bad);
+}
+
+.m4-range-caption {
+  font-size: 10.5px;
+  color: var(--muted);
+  font-family: var(--font-mono);
+}
+
+.m4-expert-box {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.m4-expert-action {
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--text);
+}
+
+.m4-expert-link {
+  align-self: flex-start;
+  margin-top: 2px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent-strong);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.m4-expert-link:hover {
+  text-decoration: underline;
+}
+
 .m4-matrix-table th.num-col,
 .m4-matrix-table td.num-col {
   text-align: right;

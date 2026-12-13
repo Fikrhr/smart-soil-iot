@@ -322,6 +322,9 @@ export function renderForecastFanChart(el, existingInstance, opts) {
     mode === "combined" && series && series.parameter === paramKey && Array.isArray(series.buckets)
       ? series.buckets.filter((b) => isNum(b.mean))
       : [];
+  const anomalies = Array.isArray(opts.anomalies)
+    ? opts.anomalies.filter((an) => an && String(an.parameter || "").toLowerCase() === String(paramKey || "").toLowerCase())
+    : [];
 
   const histMean = buckets.map((b) => [Date.parse(b.start), Number(b.mean.toFixed(cfg.dec + 1))]);
   const histBase = buckets.map((b) => {
@@ -422,6 +425,35 @@ export function renderForecastFanChart(el, existingInstance, opts) {
     });
   }
 
+  const anomalyPoints = anomalies.map((an) => {
+    const ts = Date.parse(an.ts);
+    if (!Number.isFinite(ts)) return null;
+    let yVal = fcLine.length ? fcLine[0][1] : 0;
+    if (buckets.length) {
+      let best = buckets[0];
+      let bestDiff = Math.abs(Date.parse(best.start) - ts);
+      for (let i = 1; i < buckets.length; i += 1) {
+        const diff = Math.abs(Date.parse(buckets[i].start) - ts);
+        if (diff < bestDiff) {
+          best = buckets[i];
+          bestDiff = diff;
+        }
+      }
+      yVal = best.mean;
+    }
+    const sev = String(an.severity || "").toLowerCase();
+    const pinColor = sev === "critical" || sev === "high" ? badCol : warnCol;
+    return {
+      name: "Anomali",
+      coord: [ts, yVal],
+      value: "!",
+      itemStyle: { color: pinColor },
+      anomalyDesc: an.description || "Anomali terdeteksi",
+      anomalySev: sev,
+      anomalyTs: an.ts,
+    };
+  }).filter(Boolean);
+
   const seriesList = [];
   if (mode === "combined" && buckets.length) {
     seriesList.push(
@@ -455,6 +487,21 @@ export function renderForecastFanChart(el, existingInstance, opts) {
         symbolSize: 4,
         itemStyle: { color: histColor },
         lineStyle: { color: histColor, width: 2 },
+        markPoint: anomalyPoints.length ? {
+          symbol: "pin",
+          symbolSize: 30,
+          label: { color: "#ffffff", fontSize: 10, fontWeight: 700 },
+          data: anomalyPoints,
+          tooltip: {
+            trigger: "item",
+            formatter: function (p) {
+              const d = p.data || {};
+              return "<b>Anomali " + cfg.label + "</b><br/>" +
+                formatDateTime(d.anomalyTs) + "<br/>" +
+                (d.anomalyDesc || "");
+            },
+          },
+        } : undefined,
       }
     );
   }
