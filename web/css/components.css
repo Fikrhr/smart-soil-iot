@@ -353,18 +353,20 @@ code {
 }
 
 .kpi-value {
-  font-family: var(--font-mono);
-  font-size: 20px;
-  font-weight: 600;
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 700;
   line-height: 1.15;
   letter-spacing: -0.4px;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
 }
 
 .kpi-threshold {
   color: var(--muted);
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
   font-size: 11px;
   line-height: 1.35;
 }
@@ -453,7 +455,8 @@ code {
 }
 
 .chart-wrap.compare-chart { height: 360px; }
-.chart-wrap canvas { width: 100% !important; height: 100% !important; }
+.chart-wrap canvas,
+.echarts-box { width: 100% !important; height: 100% !important; }
 
 .chart-empty {
   position: absolute;

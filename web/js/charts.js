@@ -1,8 +1,7 @@
-/* Modul grafik Chart.js (Riwayat & Perbandingan) dan Apache ECharts 5 (Prakiraan Multi-Horizon M4). */
+/* Modul grafik terpadu berbasis Apache ECharts 5 (Riwayat, Perbandingan, & Prakiraan Multi-Horizon). */
 
 import { M4_PARAM, PARAM } from "./constants.js";
 import {
-  axisLabel,
   classifyM4Cell,
   formatDateTime,
   formatEChartsAxisTime,
@@ -10,264 +9,6 @@ import {
   formatValue,
   isNum,
 } from "./pure.js";
-
-export function getChartTheme(isDark) {
-  return {
-    grid: isDark ? "rgba(255, 255, 255, 0.10)" : "rgba(24, 34, 27, 0.09)",
-    text: isDark ? "#a3b2a7" : "#4c5b51",
-    warnLine: isDark ? "rgba(251, 191, 36, 0.68)" : "rgba(217, 119, 6, 0.65)",
-    badLine: isDark ? "rgba(248, 113, 113, 0.72)" : "rgba(220, 38, 38, 0.68)",
-  };
-}
-
-function buildThresholds(paramKey) {
-  const cfg = PARAM[paramKey];
-  if (!cfg) return [];
-  const items = [];
-  if (cfg.lowWarn != null) items.push({ value: cfg.lowWarn, kind: "warn", label: "Waspada " + formatNumber(cfg.lowWarn, cfg.dec) });
-  if (cfg.highWarn != null) items.push({ value: cfg.highWarn, kind: "warn", label: "Waspada " + formatNumber(cfg.highWarn, cfg.dec) });
-  if (cfg.lowBad != null) items.push({ value: cfg.lowBad, kind: "bad", label: "Bahaya " + formatNumber(cfg.lowBad, cfg.dec) });
-  if (cfg.highBad != null) items.push({ value: cfg.highBad, kind: "bad", label: "Bahaya " + formatNumber(cfg.highBad, cfg.dec) });
-  return items;
-}
-
-function createThresholdPlugin(paramKey, theme) {
-  const thresholds = buildThresholds(paramKey);
-  return {
-    id: "soilThresholds",
-    beforeDatasetsDraw: function (chart) {
-      if (!thresholds.length) return;
-      const yScale = chart.scales && chart.scales.y;
-      const area = chart.chartArea;
-      if (!yScale || !area) return;
-      const ctx = chart.ctx;
-      ctx.save();
-      ctx.font = '600 10.5px "Inter", system-ui, sans-serif';
-      ctx.textAlign = "right";
-      ctx.textBaseline = "bottom";
-      thresholds.forEach(function (t) {
-        if (t.value < yScale.min || t.value > yScale.max) return;
-        const y = yScale.getPixelForValue(t.value);
-        if (!Number.isFinite(y) || y < area.top || y > area.bottom) return;
-        const color = t.kind === "bad" ? theme.badLine : theme.warnLine;
-        ctx.strokeStyle = color;
-        ctx.fillStyle = color;
-        ctx.lineWidth = 1.25;
-        ctx.setLineDash([5, 4]);
-        ctx.beginPath();
-        ctx.moveTo(area.left, y);
-        ctx.lineTo(area.right, y);
-        ctx.stroke();
-        ctx.setLineDash([]);
-        if (y - 14 >= area.top) {
-          ctx.fillText(t.label, area.right - 4, y - 2);
-        }
-      });
-      ctx.restore();
-    },
-  };
-}
-
-function yTickLabel(value, cfg) {
-  const num = formatNumber(Number(value), cfg.dec);
-  return cfg.unit ? num + " " + cfg.unit : num;
-}
-
-function actualSpanHours(timestamps, fallbackHours) {
-  if (!timestamps || timestamps.length < 2) return fallbackHours;
-  const first = Date.parse(timestamps[0]);
-  const last = Date.parse(timestamps[timestamps.length - 1]);
-  if (!Number.isFinite(first) || !Number.isFinite(last) || last <= first) return fallbackHours;
-  return Math.max(1, (last - first) / 3600000);
-}
-
-export function createHistoryChart(canvas, opts) {
-  const { buckets, paramKey, spanHours, isDark } = opts;
-  const cfg = PARAM[paramKey];
-  const theme = getChartTheme(isDark);
-  const isCompact = (canvas.parentElement ? canvas.parentElement.clientWidth : window.innerWidth) < 520;
-  const labelSpan = actualSpanHours(buckets.map((b) => b.start), spanHours);
-  const labels = buckets.map((bucket) => axisLabel(bucket.start, labelSpan, isCompact));
-  const values = buckets.map((bucket) => (isNum(bucket.mean) ? bucket.mean : null));
-  const thresholdPlugin = createThresholdPlugin(paramKey, theme);
-
-  return new window.Chart(canvas.getContext("2d"), {
-    type: "line",
-    plugins: [thresholdPlugin],
-    data: {
-      labels: labels,
-      datasets: [{
-        label: cfg.label,
-        data: values,
-        borderColor: cfg.color,
-        backgroundColor: cfg.color,
-        borderWidth: 2.5,
-        pointRadius: buckets.length > 60 ? 0 : 2.5,
-        pointHoverRadius: 4,
-        tension: 0.25,
-        spanGaps: true,
-        fill: false,
-      }],
-    },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      animation: false,
-      layout: { padding: { left: 4, right: 8, top: 4, bottom: 4 } },
-      interaction: { mode: "index", intersect: false },
-      plugins: {
-        legend: { display: false },
-        tooltip: {
-          callbacks: {
-            title: function (items) {
-              const idx = items && items.length ? items[0].dataIndex : -1;
-              return idx >= 0 && buckets[idx] ? formatDateTime(buckets[idx].start) : "";
-            },
-            label: function (context) {
-              return cfg.label + ": " + formatValue(paramKey, context.parsed.y);
-            },
-          },
-        },
-      },
-      scales: {
-        x: {
-          grid: { color: theme.grid, drawTicks: false },
-          border: { display: false },
-          ticks: {
-            color: theme.text,
-            maxTicksLimit: isCompact ? 4 : 6,
-            autoSkip: true,
-            autoSkipPadding: isCompact ? 18 : 14,
-            maxRotation: 0,
-            padding: 8,
-          },
-        },
-        y: {
-          beginAtZero: false,
-          grid: { color: theme.grid, drawTicks: false },
-          border: { display: false },
-          ticks: {
-            color: theme.text,
-            padding: 8,
-            callback: function (value) { return yTickLabel(value, cfg); },
-          },
-        },
-      },
-    },
-  });
-}
-
-export function createCompareChart(canvas, opts) {
-  const { devices, compareSeries, paramKey, spanHours, isDark, deviceColor } = opts;
-
-  const timeSet = new Set();
-  devices.forEach((device) => {
-    const series = compareSeries[device.device_id];
-    if (series && Array.isArray(series.buckets)) {
-      series.buckets.forEach(function (bucket) { timeSet.add(bucket.start); });
-    }
-  });
-  const times = Array.from(timeSet).sort(function (a, b) { return Date.parse(a) - Date.parse(b); });
-  if (!times.length) return null;
-
-  const cfg = PARAM[paramKey];
-  const theme = getChartTheme(isDark);
-  const isCompact = (canvas.parentElement ? canvas.parentElement.clientWidth : window.innerWidth) < 520;
-  const labelSpan = actualSpanHours(times, spanHours);
-  const labels = times.map((iso) => axisLabel(iso, labelSpan, isCompact));
-
-  const datasets = devices.map((device) => {
-    const series = compareSeries[device.device_id];
-    const byStart = {};
-    if (series && Array.isArray(series.buckets)) {
-      series.buckets.forEach(function (bucket) { byStart[bucket.start] = bucket; });
-    }
-    const color = deviceColor(device.device_id);
-    return {
-      label: device.name,
-      data: times.map(function (iso) {
-        const bucket = byStart[iso];
-        return bucket && isNum(bucket.mean) ? bucket.mean : null;
-      }),
-      borderColor: color,
-      backgroundColor: color,
-      borderWidth: 2,
-      pointRadius: times.length > 60 ? 0 : 2.5,
-      pointHoverRadius: 4,
-      tension: 0.22,
-      spanGaps: true,
-      fill: false,
-    };
-  });
-
-  const hasAny = datasets.some((d) => d.data.some((v) => isNum(v)));
-  if (!hasAny) return null;
-  const thresholdPlugin = createThresholdPlugin(paramKey, theme);
-
-  return new window.Chart(canvas.getContext("2d"), {
-    type: "line",
-    plugins: [thresholdPlugin],
-    data: { labels: labels, datasets: datasets },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      animation: false,
-      layout: { padding: { left: 4, right: 8, top: 4, bottom: 4 } },
-      interaction: { mode: "index", intersect: false },
-      plugins: {
-        legend: {
-          display: true,
-          position: "top",
-          align: "start",
-          labels: {
-            color: theme.text,
-            usePointStyle: true,
-            pointStyle: "line",
-            boxWidth: 18,
-            boxHeight: 8,
-            padding: 14,
-            font: { size: 12 },
-          },
-        },
-        tooltip: {
-          callbacks: {
-            title: function (items) {
-              const idx = items && items.length ? items[0].dataIndex : -1;
-              return idx >= 0 && times[idx] ? formatDateTime(times[idx]) : "";
-            },
-            label: function (context) {
-              return context.dataset.label + ": " + formatValue(paramKey, context.parsed.y);
-            },
-          },
-        },
-      },
-      scales: {
-        x: {
-          grid: { color: theme.grid, drawTicks: false },
-          border: { display: false },
-          ticks: {
-            color: theme.text,
-            maxTicksLimit: isCompact ? 4 : 7,
-            autoSkip: true,
-            autoSkipPadding: isCompact ? 18 : 14,
-            maxRotation: 0,
-            padding: 8,
-          },
-        },
-        y: {
-          beginAtZero: false,
-          grid: { color: theme.grid, drawTicks: false },
-          border: { display: false },
-          ticks: {
-            color: theme.text,
-            padding: 8,
-            callback: function (value) { return yTickLabel(value, cfg); },
-          },
-        },
-      },
-    },
-  });
-}
 
 function readCssToken(name, fallback) {
   try {
@@ -284,6 +25,352 @@ function escapeTipHtml(text) {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
+}
+
+export function getChartTheme(isDark) {
+  return {
+    ink: readCssToken("--text", isDark ? "#edf5ef" : "#18221b"),
+    muted: readCssToken("--muted", isDark ? "#a3b2a7" : "#4c5b51"),
+    grid: readCssToken("--line", isDark ? "#29362d" : "#dfe8e1"),
+    surface: readCssToken("--card", isDark ? "#1a241c" : "#ffffff"),
+    borderStrong: readCssToken("--line-strong", isDark ? "#3a4a40" : "#cbd9cf"),
+    accent: readCssToken("--accent", isDark ? "#3f9e67" : "#2f7d4f"),
+    warn: readCssToken("--seg-warn", isDark ? "#f59e0b" : "#d97706"),
+    bad: readCssToken("--seg-bad", isDark ? "#ef4444" : "#dc2626"),
+  };
+}
+
+function yTickLabel(value, cfg) {
+  const num = formatNumber(Number(value), cfg.dec);
+  return cfg.unit ? num + " " + cfg.unit : num;
+}
+
+function actualSpanHours(timestamps, fallbackHours) {
+  if (!timestamps || timestamps.length < 2) return fallbackHours;
+  const first = Date.parse(timestamps[0]);
+  const last = Date.parse(timestamps[timestamps.length - 1]);
+  if (!Number.isFinite(first) || !Number.isFinite(last) || last <= first) return fallbackHours;
+  return Math.max(1, (last - first) / 3600000);
+}
+
+function buildParamThresholds(paramKey, theme, yVals) {
+  const cfg = PARAM[paramKey];
+  if (!cfg) return [];
+  const raw = [];
+  if (cfg.lowWarn != null) raw.push({ value: cfg.lowWarn, kind: "warn", label: "Waspada " + formatNumber(cfg.lowWarn, cfg.dec) });
+  if (cfg.highWarn != null) raw.push({ value: cfg.highWarn, kind: "warn", label: "Waspada " + formatNumber(cfg.highWarn, cfg.dec) });
+  if (cfg.lowBad != null) raw.push({ value: cfg.lowBad, kind: "bad", label: "Bahaya " + formatNumber(cfg.lowBad, cfg.dec) });
+  if (cfg.highBad != null) raw.push({ value: cfg.highBad, kind: "bad", label: "Bahaya " + formatNumber(cfg.highBad, cfg.dec) });
+  if (!raw.length || !yVals.length) return [];
+
+  const minV = Math.min.apply(null, yVals);
+  const maxV = Math.max.apply(null, yVals);
+  const span = Math.max(maxV - minV, Math.abs(maxV) * 0.2, 1);
+  const loBound = minV - span * 0.45;
+  const hiBound = maxV + span * 0.45;
+
+  return raw
+    .filter((t) => t.value >= loBound && t.value <= hiBound)
+    .map((t) => {
+      const color = t.kind === "bad" ? theme.bad : theme.warn;
+      return {
+        yAxis: t.value,
+        lineStyle: { color: color, type: "dashed", width: 1.2 },
+        label: {
+          formatter: t.label,
+          position: "insideEndTop",
+          color: color,
+          fontSize: 10.5,
+          fontWeight: 600,
+          backgroundColor: theme.surface,
+          padding: [1, 4],
+          borderRadius: 3,
+        },
+      };
+    });
+}
+
+const CHART_FONT = '"Plus Jakarta Sans", system-ui, -apple-system, sans-serif';
+
+export function buildAgronomicMarkArea(paramKey, isDark) {
+  const okBg = isDark ? "rgba(34, 197, 94, 0.09)" : "rgba(22, 163, 74, 0.08)";
+  const warnBg = isDark ? "rgba(245, 158, 11, 0.08)" : "rgba(217, 119, 6, 0.06)";
+  const badBg = isDark ? "rgba(239, 68, 68, 0.10)" : "rgba(220, 38, 38, 0.065)";
+  const bands = [];
+  if (paramKey === "moisture") {
+    bands.push([{ yAxis: 0, itemStyle: { color: badBg } }, { yAxis: 45 }]);
+    bands.push([{ yAxis: 45, itemStyle: { color: okBg } }, { yAxis: 75 }]);
+    bands.push([{ yAxis: 75, itemStyle: { color: warnBg } }, { yAxis: 85 }]);
+    bands.push([{ yAxis: 85, itemStyle: { color: badBg } }, { yAxis: 100 }]);
+  } else if (paramKey === "ph") {
+    bands.push([{ yAxis: 0, itemStyle: { color: badBg } }, { yAxis: 3.5 }]);
+    bands.push([{ yAxis: 3.5, itemStyle: { color: okBg } }, { yAxis: 5.5 }]);
+    bands.push([{ yAxis: 5.5, itemStyle: { color: badBg } }, { yAxis: 14 }]);
+  } else if (paramKey === "ec") {
+    bands.push([{ yAxis: 0, itemStyle: { color: okBg } }, { yAxis: 1.0 }]);
+    bands.push([{ yAxis: 1.0, itemStyle: { color: warnBg } }, { yAxis: 2.0 }]);
+    bands.push([{ yAxis: 2.0, itemStyle: { color: badBg } }, { yAxis: 50 }]);
+  } else if (paramKey === "temperature") {
+    bands.push([{ yAxis: 20, itemStyle: { color: okBg } }, { yAxis: 32 }]);
+    bands.push([{ yAxis: 32, itemStyle: { color: warnBg } }, { yAxis: 36 }]);
+    bands.push([{ yAxis: 36, itemStyle: { color: badBg } }, { yAxis: 80 }]);
+  } else if (paramKey === "npk") {
+    bands.push([{ yAxis: 0, itemStyle: { color: warnBg } }, { yAxis: 33.3 }]);
+    bands.push([{ yAxis: 33.3, itemStyle: { color: okBg } }, { yAxis: 66.7 }]);
+    bands.push([{ yAxis: 66.7, itemStyle: { color: warnBg } }, { yAxis: 100 }]);
+  }
+  return bands.length ? { silent: true, data: bands } : undefined;
+}
+
+function sharedTooltipStyle(theme) {
+  return {
+    trigger: "axis",
+    backgroundColor: theme.surface,
+    borderColor: theme.borderStrong,
+    borderWidth: 1,
+    padding: [9, 12],
+    textStyle: { color: theme.ink, fontSize: 12, fontFamily: CHART_FONT },
+    axisPointer: { type: "line", lineStyle: { color: theme.muted, width: 1, type: "dashed" } },
+  };
+}
+
+function sharedExportToolbox(filename, theme) {
+  return {
+    top: -2,
+    right: 6,
+    feature: {
+      saveAsImage: {
+        title: "Unduh PNG",
+        name: filename,
+        pixelRatio: 2,
+        backgroundColor: theme.surface,
+      },
+    },
+    iconStyle: { borderColor: theme.muted },
+    emphasis: { iconStyle: { borderColor: theme.accent } },
+  };
+}
+
+export function createHistoryChart(el, existingInstance, opts) {
+  if (!el || !window.echarts) return existingInstance || null;
+
+  let instance = existingInstance;
+  if (!instance) {
+    instance = window.echarts.init(el, null, { renderer: "canvas" });
+  }
+
+  const { buckets, paramKey, spanHours, isDark } = opts;
+  const cfg = PARAM[paramKey];
+  const valid = Array.isArray(buckets) ? buckets.filter((b) => isNum(b.mean)) : [];
+  if (!cfg || !valid.length) {
+    instance.clear();
+    return instance;
+  }
+
+  const theme = getChartTheme(isDark);
+  const labelSpan = actualSpanHours(valid.map((b) => b.start), spanHours);
+  const lineData = valid.map((b) => [Date.parse(b.start), Number(b.mean.toFixed(cfg.dec + 1))]);
+  const byTs = new Map(valid.map((b) => [Date.parse(b.start), b]));
+  const yVals = valid.map((b) => b.mean);
+  const markLines = buildParamThresholds(paramKey, theme, yVals);
+  const isCompact = (el.clientWidth || window.innerWidth) < 520;
+
+  instance.setOption({
+    animationDuration: 220,
+    backgroundColor: "transparent",
+    grid: { top: 34, right: 16, bottom: 28, left: isCompact ? 56 : 66 },
+    toolbox: sharedExportToolbox("smart-soil-riwayat-" + paramKey + "-" + Math.round(spanHours || 24) + "h", theme),
+    tooltip: Object.assign(sharedTooltipStyle(theme), {
+      formatter: function (params) {
+        const items = Array.isArray(params) ? params : [params];
+        if (!items.length) return "";
+        const ts = Array.isArray(items[0].value) ? items[0].value[0] : items[0].axisValue;
+        const b = byTs.get(ts);
+        let html = '<div style="font-weight:650;margin-bottom:4px;">' + escapeTipHtml(formatDateTime(new Date(ts).toISOString())) + "</div>";
+        const val = Array.isArray(items[0].value) ? items[0].value[1] : items[0].value;
+        html += '<div style="display:flex;justify-content:space-between;gap:14px;">' +
+          '<span><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:' + cfg.color + ';margin-right:6px;"></span>' + escapeTipHtml(cfg.label) + "</span>" +
+          '<b style="font-variant-numeric:tabular-nums;">' + escapeTipHtml(formatValue(paramKey, val)) + "</b></div>";
+        if (b && isNum(b.min) && isNum(b.max) && b.count > 1) {
+          html += '<div style="font-size:11px;color:' + theme.muted + ';margin-top:4px;font-variant-numeric:tabular-nums;">' +
+            "Rentang: " + escapeTipHtml(formatNumber(b.min, cfg.dec)) + " \u2013 " + escapeTipHtml(formatNumber(b.max, cfg.dec)) +
+            (cfg.unit ? " " + escapeTipHtml(cfg.unit) : "") + " (" + b.count + " sampel)</div>";
+        }
+        return html;
+      },
+    }),
+    xAxis: {
+      type: "time",
+      splitNumber: isCompact ? 4 : 6,
+      axisLine: { show: false },
+      axisTick: { show: false },
+      splitLine: { show: true, lineStyle: { color: theme.grid } },
+      axisLabel: {
+        color: theme.muted,
+        fontSize: 11,
+        fontFamily: CHART_FONT,
+        hideOverlap: true,
+        formatter: function (val) { return formatEChartsAxisTime(val, labelSpan); },
+      },
+    },
+    yAxis: {
+      type: "value",
+      scale: true,
+      axisLine: { show: false },
+      axisTick: { show: false },
+      splitLine: { lineStyle: { color: theme.grid } },
+      axisLabel: {
+        color: theme.muted,
+        fontSize: 11,
+        fontFamily: CHART_FONT,
+        formatter: function (v) { return yTickLabel(v, cfg); },
+      },
+    },
+    series: [{
+      name: cfg.label,
+      type: "line",
+      data: lineData,
+      smooth: 0.22,
+      showSymbol: valid.length <= 40,
+      symbol: "circle",
+      symbolSize: 5,
+      itemStyle: { color: cfg.color, borderColor: theme.surface, borderWidth: 1.5 },
+      lineStyle: { color: cfg.color, width: 2.3 },
+      areaStyle: {
+        color: {
+          type: "linear",
+          x: 0, y: 0, x2: 0, y2: 1,
+          colorStops: [
+            { offset: 0, color: isDark ? "rgba(63, 158, 103, 0.22)" : "rgba(47, 125, 79, 0.16)" },
+            { offset: 1, color: "rgba(47, 125, 79, 0.00)" },
+          ],
+        },
+      },
+      markArea: buildAgronomicMarkArea(paramKey, isDark),
+      markLine: markLines.length ? { silent: true, symbol: "none", data: markLines } : undefined,
+    }],
+  }, true);
+
+  instance.resize();
+  return instance;
+}
+
+export function createCompareChart(el, existingInstance, opts) {
+  if (!el || !window.echarts) return existingInstance || null;
+
+  let instance = existingInstance;
+  if (!instance) {
+    instance = window.echarts.init(el, null, { renderer: "canvas" });
+  }
+
+  const { devices, compareSeries, paramKey, spanHours, isDark, deviceColor } = opts;
+  const cfg = PARAM[paramKey];
+  if (!cfg || !Array.isArray(devices) || !devices.length) {
+    instance.clear();
+    return instance;
+  }
+
+  const allTs = [];
+  const allVals = [];
+  const theme = getChartTheme(isDark);
+
+  const seriesList = devices.map((device) => {
+    const series = compareSeries[device.device_id];
+    const buckets = series && Array.isArray(series.buckets)
+      ? series.buckets.filter((b) => isNum(b.mean)) : [];
+    const points = buckets.map((b) => {
+      allTs.push(b.start);
+      allVals.push(b.mean);
+      return [Date.parse(b.start), Number(b.mean.toFixed(cfg.dec + 1))];
+    });
+    const color = deviceColor(device.device_id);
+    return {
+      name: device.name,
+      type: "line",
+      data: points,
+      smooth: 0.2,
+      showSymbol: points.length <= 40,
+      symbol: "circle",
+      symbolSize: 5,
+      itemStyle: { color: color, borderColor: theme.surface, borderWidth: 1.5 },
+      lineStyle: { color: color, width: 2.2 },
+    };
+  });
+
+  if (!allVals.length) {
+    instance.clear();
+    return instance;
+  }
+
+  allTs.sort((a, b) => Date.parse(a) - Date.parse(b));
+  const labelSpan = actualSpanHours(allTs, spanHours);
+  const markLines = buildParamThresholds(paramKey, theme, allVals);
+  if (markLines.length && seriesList.length) {
+    seriesList[0].markLine = { silent: true, symbol: "none", data: markLines };
+  }
+  const isCompact = (el.clientWidth || window.innerWidth) < 520;
+
+  instance.setOption({
+    animationDuration: 220,
+    backgroundColor: "transparent",
+    grid: { top: 44, right: 16, bottom: 28, left: isCompact ? 56 : 66 },
+    legend: {
+      top: 0,
+      left: 4,
+      type: "scroll",
+      itemWidth: 14,
+      itemHeight: 8,
+      textStyle: { color: theme.muted, fontSize: 12, fontFamily: CHART_FONT },
+    },
+    toolbox: sharedExportToolbox("smart-soil-perbandingan-" + paramKey + "-" + Math.round(spanHours || 24) + "h", theme),
+    tooltip: Object.assign(sharedTooltipStyle(theme), {
+      formatter: function (params) {
+        const items = Array.isArray(params) ? params : [params];
+        if (!items.length) return "";
+        const ts = Array.isArray(items[0].value) ? items[0].value[0] : items[0].axisValue;
+        let html = '<div style="font-weight:650;margin-bottom:5px;">' + escapeTipHtml(formatDateTime(new Date(ts).toISOString())) + "</div>";
+        items.forEach(function (it) {
+          const val = Array.isArray(it.value) ? it.value[1] : it.value;
+          if (!isNum(val)) return;
+          html += '<div style="display:flex;justify-content:space-between;gap:14px;margin-top:2px;">' +
+            '<span><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:' + it.color + ';margin-right:6px;"></span>' + escapeTipHtml(it.seriesName) + "</span>" +
+            '<b style="font-variant-numeric:tabular-nums;">' + escapeTipHtml(formatValue(paramKey, val)) + "</b></div>";
+        });
+        return html;
+      },
+    }),
+    xAxis: {
+      type: "time",
+      splitNumber: isCompact ? 4 : 7,
+      axisLine: { show: false },
+      axisTick: { show: false },
+      splitLine: { show: true, lineStyle: { color: theme.grid } },
+      axisLabel: {
+        color: theme.muted,
+        fontSize: 11,
+        fontFamily: CHART_FONT,
+        hideOverlap: true,
+        formatter: function (val) { return formatEChartsAxisTime(val, labelSpan); },
+      },
+    },
+    yAxis: {
+      type: "value",
+      scale: true,
+      axisLine: { show: false },
+      axisTick: { show: false },
+      splitLine: { lineStyle: { color: theme.grid } },
+      axisLabel: {
+        color: theme.muted,
+        fontSize: 11,
+        fontFamily: CHART_FONT,
+        formatter: function (v) { return yTickLabel(v, cfg); },
+      },
+    },
+    series: seriesList,
+  }, true);
+
+  instance.resize();
+  return instance;
 }
 
 export function renderForecastFanChart(el, existingInstance, opts) {
@@ -547,6 +634,7 @@ export function renderForecastFanChart(el, existingInstance, opts) {
         borderWidth: 2,
       },
       lineStyle: { color: accent, width: 2.2, type: mode === "combined" ? "dashed" : "solid" },
+      markArea: buildAgronomicMarkArea(paramKey, isDark),
       markLine: { silent: true, symbol: "none", data: markLines },
     }
   );
@@ -568,7 +656,7 @@ export function renderForecastFanChart(el, existingInstance, opts) {
       left: 4,
       itemWidth: 14,
       itemHeight: 8,
-      textStyle: { color: muted, fontSize: 11, fontFamily: "Inter, system-ui, sans-serif" },
+      textStyle: { color: muted, fontSize: 11, fontFamily: CHART_FONT },
       data: mode === "combined" && buckets.length
         ? ["Historis (Rata-rata)", "Prakiraan", "Pita Ketidakpastian \u00b1"]
         : ["Prakiraan", "Pita Ketidakpastian \u00b1"],
@@ -590,7 +678,7 @@ export function renderForecastFanChart(el, existingInstance, opts) {
       backgroundColor: surface,
       borderColor: borderStrong,
       borderWidth: 1,
-      textStyle: { color: ink, fontSize: 12, fontFamily: "Inter, system-ui, sans-serif" },
+      textStyle: { color: ink, fontSize: 12, fontFamily: CHART_FONT },
       axisPointer: { type: "line", lineStyle: { color: muted, type: "dashed", width: 1 } },
       formatter: function (params) {
         if (!params || !params.length) return "";
@@ -631,7 +719,7 @@ export function renderForecastFanChart(el, existingInstance, opts) {
       axisLabel: {
         color: muted,
         fontSize: 10.5,
-        fontFamily: "JetBrains Mono, monospace",
+        fontFamily: CHART_FONT,
         formatter: function (val) { return formatEChartsAxisTime(val, chartSpan); },
       },
     },
@@ -640,7 +728,7 @@ export function renderForecastFanChart(el, existingInstance, opts) {
       name: cfg.unit || "",
       nameLocation: "end",
       nameGap: 10,
-      nameTextStyle: { color: muted, fontSize: 10.5, fontWeight: 600, align: "right" },
+      nameTextStyle: { color: muted, fontSize: 10.5, fontWeight: 600, fontFamily: CHART_FONT, align: "right" },
       min: yMin,
       max: yMax,
       splitNumber: 4,
@@ -648,7 +736,7 @@ export function renderForecastFanChart(el, existingInstance, opts) {
       axisLabel: {
         color: muted,
         fontSize: 10.5,
-        fontFamily: "JetBrains Mono, monospace",
+        fontFamily: CHART_FONT,
         formatter: function (v) { return formatNumber(Number(v), cfg.dec); },
       },
     },
@@ -663,12 +751,220 @@ export function renderForecastFanChart(el, existingInstance, opts) {
             borderColor: gridColor,
             fillerColor: isDark ? "rgba(63,158,103,0.16)" : "rgba(47,125,79,0.12)",
             handleStyle: { color: accent, borderColor: accent },
-            textStyle: { color: muted, fontSize: 10, fontFamily: "JetBrains Mono, monospace" },
+            textStyle: { color: muted, fontSize: 10, fontFamily: CHART_FONT },
           },
         ]
       : [],
     series: seriesList,
   }, true);
 
+  return instance;
+}
+
+export function renderSummaryMiniChart(el, existingInstance, opts) {
+  if (!el || !window.echarts) return existingInstance || null;
+  let instance = existingInstance;
+  if (!instance) {
+    instance = window.echarts.init(el, null, { renderer: "canvas" });
+  }
+  const { buckets, paramKey, spanHours, isDark } = opts;
+  const cfg = PARAM[paramKey];
+  const valid = Array.isArray(buckets) ? buckets.filter((b) => isNum(b.mean)) : [];
+  if (!cfg || !valid.length) {
+    instance.clear();
+    return instance;
+  }
+
+  const theme = getChartTheme(isDark);
+  const labelSpan = actualSpanHours(valid.map((b) => b.start), spanHours || 24);
+  const lineData = valid.map((b) => [Date.parse(b.start), Number(b.mean.toFixed(cfg.dec + 1))]);
+
+  instance.setOption({
+    animationDuration: 200,
+    backgroundColor: "transparent",
+    grid: { top: 14, right: 10, bottom: 24, left: 46 },
+    tooltip: Object.assign(sharedTooltipStyle(theme), {
+      formatter: function (params) {
+        const items = Array.isArray(params) ? params : [params];
+        if (!items.length) return "";
+        const ts = Array.isArray(items[0].value) ? items[0].value[0] : items[0].axisValue;
+        const val = Array.isArray(items[0].value) ? items[0].value[1] : items[0].value;
+        return '<div style="font-weight:650;margin-bottom:3px;">' +
+          escapeTipHtml(formatDateTime(new Date(ts).toISOString())) + "</div>" +
+          "<div>" + escapeTipHtml(cfg.label) + ": <b>" + escapeTipHtml(formatValue(paramKey, val)) + "</b></div>";
+      },
+    }),
+    xAxis: {
+      type: "time",
+      splitNumber: 4,
+      axisLine: { show: false },
+      axisTick: { show: false },
+      splitLine: { show: false },
+      axisLabel: {
+        color: theme.muted,
+        fontSize: 10,
+        fontFamily: CHART_FONT,
+        hideOverlap: true,
+        formatter: function (val) { return formatEChartsAxisTime(val, labelSpan); },
+      },
+    },
+    yAxis: {
+      type: "value",
+      scale: true,
+      splitNumber: 3,
+      axisLine: { show: false },
+      axisTick: { show: false },
+      splitLine: { lineStyle: { color: theme.grid } },
+      axisLabel: {
+        color: theme.muted,
+        fontSize: 10,
+        fontFamily: CHART_FONT,
+        formatter: function (v) { return formatNumber(Number(v), cfg.dec); },
+      },
+    },
+    series: [{
+      name: cfg.label,
+      type: "line",
+      data: lineData,
+      smooth: 0.25,
+      showSymbol: valid.length <= 16,
+      symbolSize: 5,
+      itemStyle: { color: cfg.color },
+      lineStyle: { color: cfg.color, width: 2.2 },
+      markArea: buildAgronomicMarkArea(paramKey, isDark),
+    }],
+  }, true);
+
+  instance.resize();
+  return instance;
+}
+
+export function renderSmallMultipleChart(el, existingInstance, opts) {
+  if (!el || !window.echarts) return existingInstance || null;
+  let instance = existingInstance;
+  if (!instance) {
+    instance = window.echarts.init(el, null, { renderer: "canvas" });
+  }
+  const { forecast, series, paramKey, spanHours, isDark, syncGroup } = opts;
+  const cfg = M4_PARAM[paramKey] || PARAM[paramKey];
+  if (!cfg) {
+    instance.clear();
+    return instance;
+  }
+
+  const theme = getChartTheme(isDark);
+  const buckets = series && Array.isArray(series.buckets)
+    ? series.buckets.filter((b) => isNum(b.mean)) : [];
+  const horizons = forecast && Array.isArray(forecast.horizons) ? forecast.horizons : [];
+  const firstParam = horizons.map((h) => (h.parameters || []).find((p) => p.parameter === paramKey)).find(Boolean);
+
+  const histLine = buckets.map((b) => [Date.parse(b.start), Number(b.mean.toFixed(cfg.dec + 1))]);
+  const fcLine = [];
+  if (firstParam && forecast && forecast.reference_ts) {
+    const refMs = Date.parse(forecast.reference_ts);
+    fcLine.push([refMs, Number(firstParam.baseline_value.toFixed(cfg.dec + 1))]);
+    horizons.forEach((h) => {
+      const p = (h.parameters || []).find((item) => item.parameter === paramKey);
+      if (p) fcLine.push([Date.parse(h.target_ts), Number(p.predicted_value.toFixed(cfg.dec + 1))]);
+    });
+  }
+
+  if (!histLine.length && !fcLine.length) {
+    instance.clear();
+    return instance;
+  }
+
+  const allTs = histLine.map((p) => p[0]).concat(fcLine.map((p) => p[0]));
+  const span = allTs.length >= 2
+    ? Math.max(1, (Math.max.apply(null, allTs) - Math.min.apply(null, allTs)) / 3600000)
+    : (spanHours || 24);
+  const histColor = isDark ? "#60a5fa" : "#2563eb";
+  const seriesList = [];
+  if (histLine.length) {
+    seriesList.push({
+      name: "Historis",
+      type: "line",
+      data: histLine,
+      smooth: 0.22,
+      showSymbol: histLine.length <= 16,
+      symbolSize: 4,
+      itemStyle: { color: histColor },
+      lineStyle: { color: histColor, width: 2 },
+      markArea: buildAgronomicMarkArea(paramKey, isDark),
+    });
+  }
+  if (fcLine.length) {
+    seriesList.push({
+      name: "Prakiraan",
+      type: "line",
+      data: fcLine,
+      symbol: "circle",
+      symbolSize: 5,
+      itemStyle: { color: theme.accent, borderColor: theme.surface, borderWidth: 1.5 },
+      lineStyle: { color: theme.accent, width: 2, type: "dashed" },
+      markArea: !histLine.length ? buildAgronomicMarkArea(paramKey, isDark) : undefined,
+    });
+  }
+
+  instance.setOption({
+    animationDuration: 180,
+    backgroundColor: "transparent",
+    grid: { top: 24, right: 12, bottom: 24, left: 48 },
+    tooltip: Object.assign(sharedTooltipStyle(theme), {
+      formatter: function (params) {
+        const items = Array.isArray(params) ? params : [params];
+        if (!items.length) return "";
+        const ts = Array.isArray(items[0].value) ? items[0].value[0] : items[0].axisValue;
+        let html = '<div style="font-weight:650;margin-bottom:4px;">' +
+          escapeTipHtml(formatDateTime(new Date(ts).toISOString())) + "</div>";
+        items.forEach(function (it) {
+          const val = Array.isArray(it.value) ? it.value[1] : it.value;
+          if (!isNum(val)) return;
+          html += '<div style="display:flex;justify-content:space-between;gap:12px;">' +
+            "<span>" + escapeTipHtml(it.seriesName) + "</span><b>" +
+            escapeTipHtml(formatValue(paramKey, val)) + "</b></div>";
+        });
+        return html;
+      },
+    }),
+    xAxis: {
+      type: "time",
+      splitNumber: 4,
+      axisLine: { show: false },
+      axisTick: { show: false },
+      splitLine: { show: false },
+      axisLabel: {
+        color: theme.muted,
+        fontSize: 10,
+        fontFamily: CHART_FONT,
+        hideOverlap: true,
+        formatter: function (val) { return formatEChartsAxisTime(val, span); },
+      },
+    },
+    yAxis: {
+      type: "value",
+      scale: true,
+      splitNumber: 3,
+      name: cfg.unit || "",
+      nameGap: 6,
+      nameTextStyle: { color: theme.muted, fontSize: 10, fontFamily: CHART_FONT },
+      axisLine: { show: false },
+      axisTick: { show: false },
+      splitLine: { lineStyle: { color: theme.grid } },
+      axisLabel: {
+        color: theme.muted,
+        fontSize: 10,
+        fontFamily: CHART_FONT,
+        formatter: function (v) { return formatNumber(Number(v), cfg.dec); },
+      },
+    },
+    series: seriesList,
+  }, true);
+
+  if (syncGroup) {
+    instance.group = syncGroup;
+    window.echarts.connect(syncGroup);
+  }
+  instance.resize();
   return instance;
 }

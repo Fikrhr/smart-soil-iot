@@ -990,6 +990,10 @@ async fn main() {
         m5_expert::api::router(expert_catalog, expert_rules.clone()).merge(expert_reco_router);
 
     let m4_extra_routes = axum::Router::new()
+        .route(
+            "/api/v1/mode",
+            get(|| async { axum::Json(serde_json::json!({ "auth_required": false })) }),
+        )
         .route("/api/v1/plots/{id}/forecast", get(forecast_plot))
         .route("/api/v1/devices/{id}/forecast", get(forecast_device))
         .route("/api/v1/plots/{id}/prescription", get(prescription_plot))
@@ -1019,10 +1023,14 @@ async fn main() {
         .merge(plugin_routes)
         .nest("/expert", expert_router);
 
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:3000")
+    let port: u16 = std::env::var("PORT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(3000);
+    let listener = tokio::net::TcpListener::bind(format!("127.0.0.1:{port}"))
         .await
-        .expect("port 3000 dipakai program lain?");
-    println!("Dashboard demo: http://127.0.0.1:3000");
+        .expect("port dipakai program lain?");
+    println!("Dashboard demo: http://127.0.0.1:{port}");
     axum::serve(listener, app).await.expect("server berhenti");
 }
 

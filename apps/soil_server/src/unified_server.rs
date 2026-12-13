@@ -154,6 +154,10 @@ pub async fn build_unified_router(
         m5_expert::api::router(expert_catalog, expert_rules.clone()).merge(expert_reco_router);
 
     let m4_extra_routes = Router::new()
+        .route(
+            "/api/v1/mode",
+            get(|| async { Json(json!({ "auth_required": true })) }),
+        )
         .route("/api/v1/plots/{id}/forecast", get(forecast_plot))
         .route("/api/v1/devices/{id}/forecast", get(forecast_device))
         .route("/api/v1/plots/{id}/prescription", get(prescription_plot))

@@ -77,6 +77,8 @@ import {
   createCompareChart,
   createHistoryChart,
   renderForecastFanChart,
+  renderSmallMultipleChart,
+  renderSummaryMiniChart,
 } from "./js/charts.js";
 import { createExpertData, expertComputed, expertMethods } from "./js/expert.js";
 import { createPluginsData, pluginsMethods } from "./js/plugins.js";
@@ -156,8 +158,12 @@ if (!window.Vue) {
           forecastData: null,
           prescriptionData: null,
           analysisSeries: null,
+          analysisMultiSeries: {},
           analysisChartParam: "moisture",
           analysisChartMode: "combined",
+          analysisViewMode: "focus",
+          summaryChartParam: "moisture",
+          summarySeries: null,
           selectedHorizon: "all",
           analysisError: "",
           analysisErrorDetail: "",
@@ -168,6 +174,7 @@ if (!window.Vue) {
           m4Param: M4_PARAM,
           anomalyParamFilter: "all",
           anomalySeverityFilter: "all",
+          showAllAnomalies: false,
           alertPreset: "1y",
           alertPresets: ALERT_PRESETS,
           alertLevelFilter: "all",
@@ -649,6 +656,11 @@ if (!window.Vue) {
               return Date.parse(b.ts) - Date.parse(a.ts);
             });
         },
+        displayedAnomalies: function () {
+          return this.showAllAnomalies
+            ? this.filteredAnomalies
+            : this.filteredAnomalies.slice(0, 5);
+        },
         m4ExecKpi: function () {
           const a = this.analysisData;
           if (!a) return null;
@@ -865,10 +877,100 @@ if (!window.Vue) {
         },
         m4ExpertReco: function () {
           const a = this.analysisData;
-          if (!a || !Array.isArray(this.expertRecommendations)) return null;
+          const plotId = a ? a.plot_id : (this.selectedDevice ? this.selectedDevice.plot_id : null);
+          if (!plotId || !Array.isArray(this.expertRecommendations)) return null;
           return this.expertRecommendations.find(function (item) {
-            return item.plot_id === a.plot_id;
+            return item.plot_id === plotId;
           }) || null;
+        },
+        selectedPlantName: function () {
+          const fromDev = this.plantName(this.selectedDevice);
+          if (fromDev && fromDev !== "\u2014") return fromDev;
+          if (this.m4ExpertReco && this.m4ExpertReco.plant_name) {
+            return formatPlantLabel(this.m4ExpertReco.plant_name);
+          }
+          return "\u2014";
+        },
+        summaryMoistureGauge: function () {
+          const latest = this.selectedLatest;
+          const val = latest && isNum(latest.moisture_pct) ? latest.moisture_pct : NaN;
+          const hasVal = isNum(val);
+          const pctPos = hasVal ? Math.max(0, Math.min(100, val)) : 0;
+          let zoneText = "Belum ada data";
+          let zoneCls = "none";
+          if (hasVal) {
+            if (val < 40) { zoneText = "Kering Kritis"; zoneCls = "bad"; }
+            else if (val < 45) { zoneText = "Agak Kering"; zoneCls = "warn"; }
+            else if (val <= 75) { zoneText = "Zona Optimal"; zoneCls = "ok"; }
+            else if (val <= 85) { zoneText = "Agak Jenuh"; zoneCls = "warn"; }
+            else { zoneText = "Jenuh / Genangan"; zoneCls = "bad"; }
+          }
+          return {
+            hasVal: hasVal,
+            valText: hasVal ? formatValue("moisture", val) : "\u2014",
+            pctPos: pctPos,
+            zoneText: zoneText,
+            zoneCls: zoneCls,
+          };
+        },
+        summaryRecentEvents: function () {
+          const plotId = this.selectedDevice ? this.selectedDevice.plot_id : null;
+          const items = [];
+          (this.alerts || []).forEach((al) => {
+            if (plotId && al.plot_id !== plotId) return;
+            const meta = alertLevelMeta(al.level);
+            items.push({
+              ts: al.ts,
+              kind: "Peringatan",
+              cls: meta.cls,
+              badge: meta.text,
+              message: localizeAlertMessage(al.message),
+            });
+          });
+          const anoms = this.analysisData && Array.isArray(this.analysisData.anomalies)
+            ? this.analysisData.anomalies : [];
+          anoms.forEach((an) => {
+            const meta = this.riskLevelMeta(an.severity);
+            items.push({
+              ts: an.ts,
+              kind: "Anomali " + this.paramLabel(an.parameter),
+              cls: meta.cls,
+              badge: meta.text,
+              message: an.description,
+            });
+          });
+          return items
+            .sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts))
+            .slice(0, 4);
+        },
+        analysisSparseNote: function () {
+          const buckets = this.analysisSeries && Array.isArray(this.analysisSeries.buckets)
+            ? this.analysisSeries.buckets.filter((b) => isNum(b.mean)) : [];
+          if (buckets.length === 1) {
+            return "Baru tersedia 1 titik agregasi \u2014 garis riwayat akan terbentuk setelah data terkumpul di \u22652 interval waktu.";
+          }
+          return "";
+        },
+        detailSparseNote: function () {
+          const buckets = this.detailSeries && Array.isArray(this.detailSeries.buckets)
+            ? this.detailSeries.buckets.filter((b) => isNum(b.mean)) : [];
+          if (buckets.length === 1) {
+            return "Baru tersedia 1 titik agregasi \u2014 garis riwayat akan terbentuk setelah data terkumpul di \u22652 interval waktu.";
+          }
+          return "";
+        },
+        summarySparseNote: function () {
+          const buckets = this.summarySeries && Array.isArray(this.summarySeries.buckets)
+            ? this.summarySeries.buckets.filter((b) => isNum(b.mean)) : [];
+          if (buckets.length === 1) {
+            return "Baru tersedia 1 titik agregasi \u2014 garis riwayat akan terbentuk setelah data terkumpul di \u22652 interval waktu.";
+          }
+          return "";
+        },
+        summaryMiniHasData: function () {
+          const buckets = this.summarySeries && Array.isArray(this.summarySeries.buckets)
+            ? this.summarySeries.buckets : [];
+          return buckets.some((b) => isNum(b.mean));
         },
         m4MatrixRows: function () {
           const rep = this.forecastData;
@@ -934,11 +1036,22 @@ if (!window.Vue) {
 
     watch: {
       selectedDeviceId: function () {
+        this.showAllAnomalies = false;
+        if (this.tab === "ringkasan") this.loadSummaryCockpit();
         if (this.tab === "detail" && !this._openingDevice) {
           this.loadDetail();
           this.scheduleRender();
         }
         if (this.tab === "analisis") this.loadAnalysis();
+      },
+      anomalyParamFilter: function () {
+        this.showAllAnomalies = false;
+      },
+      anomalySeverityFilter: function () {
+        this.showAllAnomalies = false;
+      },
+      summaryChartParam: function () {
+        if (this.tab === "ringkasan") this.loadSummaryMiniSeries();
       },
       selectedParam: function () {
         if (this.tab === "detail") this.loadDetail();
@@ -954,6 +1067,7 @@ if (!window.Vue) {
         if (window.location.hash !== targetHash) {
           window.location.hash = targetHash;
         }
+        if (value === "ringkasan") this.loadSummaryCockpit({ silent: Boolean(this.analysisData) });
         if (value === "detail" && !this._openingDevice) this.loadDetail();
         if (value === "banding") this.loadCompare();
         if (value === "analisis") this.loadAnalysis();
@@ -990,11 +1104,7 @@ if (!window.Vue) {
       this._onResize = () => {
         if (this._resizeTimer) clearTimeout(this._resizeTimer);
         this._resizeTimer = setTimeout(() => {
-          if (this.tab === "detail" || this.tab === "banding") {
-            this.renderActiveChart();
-          } else if (this.tab === "analisis" && this._forecastChart) {
-            this._forecastChart.resize();
-          }
+          this.resizeAllCharts();
         }, 160);
       };
       const initialTab = parseTabFromHash(
@@ -1024,21 +1134,33 @@ if (!window.Vue) {
       if (this.authToken && this.authUser) {
         this.loadAll();
       } else {
-        fetch("/api/auth/login", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: "{}",
-        })
-          .then((authRes) => {
-            if (authRes.status !== 404) {
+        fetch("/api/v1/mode")
+          .then((res) => (res.ok ? res.json() : null))
+          .then((mode) => {
+            if (mode && mode.auth_required === true) {
               this.demoAvailable = false;
               return;
             }
-            return fetch("/api/v1/devices").then((res) => {
-              if (res.ok) {
-                this.demoAvailable = true;
-                this.enterDemoMode();
+            if (mode && mode.auth_required === false) {
+              this.demoAvailable = true;
+              this.enterDemoMode();
+              return;
+            }
+            return fetch("/api/auth/login", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: "{}",
+            }).then((authRes) => {
+              if (authRes.status !== 404) {
+                this.demoAvailable = false;
+                return;
               }
+              return fetch("/api/v1/devices").then((r) => {
+                if (r.ok) {
+                  this.demoAvailable = true;
+                  this.enterDemoMode();
+                }
+              });
             });
           })
           .catch(() => {});
@@ -1055,12 +1177,23 @@ if (!window.Vue) {
       if (this._liveTimer) clearInterval(this._liveTimer);
       if (this._clockTimer) clearInterval(this._clockTimer);
       document.body.classList.remove("no-scroll");
-      if (this._historyChart) this._historyChart.destroy();
-      if (this._compareChart) this._compareChart.destroy();
+      if (this._historyChart) {
+        this._historyChart.dispose();
+        this._historyChart = null;
+      }
+      if (this._compareChart) {
+        this._compareChart.dispose();
+        this._compareChart = null;
+      }
       if (this._forecastChart) {
         this._forecastChart.dispose();
         this._forecastChart = null;
       }
+      if (this._summaryChart) {
+        this._summaryChart.dispose();
+        this._summaryChart = null;
+      }
+      this.disposeMultiCharts();
     },
 
     methods: Object.assign(
@@ -1493,9 +1626,7 @@ if (!window.Vue) {
             window.localStorage.setItem("soil_sidebar_collapsed", this.sidebarCollapsed ? "1" : "0");
           } catch (_) {}
           setTimeout(() => {
-            if (this._forecastChart) this._forecastChart.resize();
-            if (this._historyChart) this._historyChart.resize();
-            if (this._compareChart) this._compareChart.resize();
+            this.resizeAllCharts();
           }, 270);
         },
         toggleTheme: function () {
@@ -1580,6 +1711,7 @@ if (!window.Vue) {
 
             await this.loadDeviceStats(token);
             if (token !== this._loadToken) return;
+            if (this.tab === "ringkasan" && devices.length) this.loadSummaryCockpit({ silent: true });
             if (this.tab === "detail" && devices.length) await this.loadDetail({ silent: silent });
             if (this.tab === "banding" && devices.length) await this.loadCompare({ silent: silent });
             if (this.tab === "analisis" && devices.length) await this.loadAnalysis({ silent: silent });
@@ -1762,8 +1894,14 @@ if (!window.Vue) {
             }
             if (settled[3].status === "fulfilled") {
               this.analysisSeries = settled[3].value;
+              this.analysisMultiSeries = Object.assign({}, this.analysisMultiSeries, {
+                [this.analysisChartParam]: settled[3].value,
+              });
             } else if (!silent) {
               this.analysisSeries = null;
+            }
+            if (this.analysisViewMode === "grid") {
+              this.loadAnalysisMultiSeries();
             }
             if (typeof this.loadExpertOverview === "function" && (!this.expertRecommendations || !this.expertRecommendations.length)) {
               this.loadExpertOverview({ silent: true });
@@ -1938,10 +2076,174 @@ if (!window.Vue) {
         scheduleRender: function () {
           this.$nextTick(() => this.renderActiveChart());
         },
+        loadSummaryCockpit: async function (opts) {
+          const silent = Boolean(opts && opts.silent);
+          if (!this.selectedDeviceId || !this.authToken) return;
+          const devId = this.selectedDeviceId;
+          const now = new Date();
+          const from24 = new Date(now.getTime() - 24 * 3600000).toISOString();
+          const to24 = now.toISOString();
+          const qs = "?from=" + encodeURIComponent(from24) + "&to=" + encodeURIComponent(to24);
+          const base = "/api/v1/devices/" + encodeURIComponent(devId);
+          const tok = this.authToken;
+          try {
+            const settled = await Promise.allSettled([
+              fetchJson(base + "/analysis" + qs, false, tok),
+              fetchJson(base + "/forecast" + qs, true, tok),
+              fetchJson(base + "/prescription" + qs, true, tok),
+              fetchJson(base + "/series?param=" + encodeURIComponent(this.summaryChartParam) + "&from=" + encodeURIComponent(from24) + "&to=" + encodeURIComponent(to24), true, tok),
+            ]);
+            if (devId !== this.selectedDeviceId) return;
+            if (settled[0].status === "fulfilled") {
+              this.analysisData = settled[0].value;
+              this.analysisError = "";
+            }
+            if (settled[1].status === "fulfilled") {
+              this.forecastData = settled[1].value;
+              this.forecastError = "";
+            }
+            if (settled[2].status === "fulfilled") {
+              this.prescriptionData = settled[2].value;
+              this.prescriptionError = "";
+            } else if (!silent) {
+              this.prescriptionData = null;
+              const pErr = settled[2].reason;
+              this.prescriptionError = (pErr && (pErr.userMessage || pErr.message)) || "Belum tersedia";
+            }
+            if (settled[3].status === "fulfilled") {
+              this.summarySeries = settled[3].value;
+            }
+            if (typeof this.loadExpertOverview === "function" && (!this.expertRecommendations || !this.expertRecommendations.length)) {
+              this.loadExpertOverview({ silent: true });
+            }
+          } finally {
+            if (this.tab === "ringkasan") this.scheduleRender();
+          }
+        },
+        loadSummaryMiniSeries: async function () {
+          if (!this.selectedDeviceId || !this.authToken) return;
+          const devId = this.selectedDeviceId;
+          const now = new Date();
+          const from24 = new Date(now.getTime() - 24 * 3600000).toISOString();
+          const to24 = now.toISOString();
+          try {
+            const res = await fetchJson(
+              "/api/v1/devices/" + encodeURIComponent(devId) + "/series?param=" +
+              encodeURIComponent(this.summaryChartParam) + "&from=" + encodeURIComponent(from24) +
+              "&to=" + encodeURIComponent(to24),
+              true,
+              this.authToken
+            );
+            if (devId === this.selectedDeviceId) {
+              this.summarySeries = res;
+              this.scheduleRender();
+            }
+          } catch (_) {
+            if (devId === this.selectedDeviceId) this.summarySeries = null;
+          }
+        },
+        setAnalysisViewMode: function (mode) {
+          if (this.analysisViewMode === mode) return;
+          this.analysisViewMode = mode;
+          if (mode === "grid") {
+            if (this._forecastChart) {
+              this._forecastChart.dispose();
+              this._forecastChart = null;
+            }
+            this.loadAnalysisMultiSeries();
+          } else {
+            this.disposeMultiCharts();
+            this.scheduleRender();
+          }
+        },
+        loadAnalysisMultiSeries: async function () {
+          if (!this.selectedDeviceId || !this.authToken) return;
+          const devId = this.selectedDeviceId;
+          const tok = this.authToken;
+          const qsBase = "&from=" + encodeURIComponent(this.rangeFrom) + "&to=" + encodeURIComponent(this.rangeTo);
+          const params = ["moisture", "ph", "temperature", "ec", "npk"];
+          const settled = await Promise.allSettled(
+            params.map((pk) =>
+              fetchJson("/api/v1/devices/" + encodeURIComponent(devId) + "/series?param=" + pk + qsBase, true, tok)
+            )
+          );
+          if (devId !== this.selectedDeviceId) return;
+          const nextMap = {};
+          params.forEach((pk, idx) => {
+            if (settled[idx].status === "fulfilled") nextMap[pk] = settled[idx].value;
+          });
+          this.analysisMultiSeries = nextMap;
+          this.$nextTick(() => this.renderMultiCharts());
+        },
+        disposeMultiCharts: function () {
+          if (this._multiCharts && typeof this._multiCharts === "object") {
+            Object.keys(this._multiCharts).forEach((k) => {
+              if (this._multiCharts[k]) this._multiCharts[k].dispose();
+            });
+          }
+          this._multiCharts = {};
+        },
+        resizeAllCharts: function () {
+          if (this._summaryChart) this._summaryChart.resize();
+          if (this._historyChart) this._historyChart.resize();
+          if (this._compareChart) this._compareChart.resize();
+          if (this._forecastChart) this._forecastChart.resize();
+          if (this._multiCharts && typeof this._multiCharts === "object") {
+            Object.keys(this._multiCharts).forEach((k) => {
+              if (this._multiCharts[k]) this._multiCharts[k].resize();
+            });
+          }
+        },
         renderActiveChart: function () {
-          if (this.tab === "detail") this.renderHistoryChart();
+          if (this.tab === "ringkasan") this.renderSummaryMiniChartView();
+          else if (this.tab === "detail") this.renderHistoryChart();
           else if (this.tab === "banding") this.renderCompareChart();
-          else if (this.tab === "analisis") this.renderForecastFanChartView();
+          else if (this.tab === "analisis") {
+            if (this.analysisViewMode === "grid") this.renderMultiCharts();
+            else this.renderForecastFanChartView();
+          }
+        },
+        renderSummaryMiniChartView: function () {
+          const el = this.$refs.summaryMiniChart;
+          if (!el) return;
+          if (this._summaryChart && this._summaryChart.getDom && this._summaryChart.getDom() !== el) {
+            this._summaryChart.dispose();
+            this._summaryChart = null;
+          }
+          const buckets = this.summarySeries && Array.isArray(this.summarySeries.buckets)
+            ? this.summarySeries.buckets : [];
+          if (!buckets.some((b) => isNum(b.mean))) {
+            if (this._summaryChart) this._summaryChart.clear();
+            return;
+          }
+          this._summaryChart = renderSummaryMiniChart(el, this._summaryChart, {
+            buckets: buckets,
+            paramKey: this.summaryChartParam,
+            spanHours: 24,
+            isDark: this.isDark,
+          });
+        },
+        renderMultiCharts: function () {
+          if (this.tab !== "analisis" || this.analysisViewMode !== "grid") return;
+          if (!this._multiCharts) this._multiCharts = {};
+          const keys = ["moisture", "ph", "temperature", "ec", "npk"];
+          keys.forEach((pk) => {
+            const raw = this.$refs["multiChart_" + pk];
+            const el = Array.isArray(raw) ? raw[0] : raw;
+            if (!el) return;
+            if (this._multiCharts[pk] && this._multiCharts[pk].getDom && this._multiCharts[pk].getDom() !== el) {
+              this._multiCharts[pk].dispose();
+              this._multiCharts[pk] = null;
+            }
+            this._multiCharts[pk] = renderSmallMultipleChart(el, this._multiCharts[pk], {
+              forecast: this.forecastData,
+              series: this.analysisMultiSeries[pk] || null,
+              paramKey: pk,
+              spanHours: this.rangeInfo.hours,
+              isDark: this.isDark,
+              syncGroup: "soil-multi-sync",
+            });
+          });
         },
         renderForecastFanChartView: function () {
           const el = this.$refs.forecastChart;
@@ -1961,20 +2263,23 @@ if (!window.Vue) {
           });
         },
         renderHistoryChart: function () {
-          const canvas = this.$refs.historyChart;
-          if (!canvas) return;
-          if (this._historyChart) {
-            this._historyChart.destroy();
+          const el = this.$refs.historyChart;
+          if (!el) return;
+          if (this._historyChart && this._historyChart.getDom && this._historyChart.getDom() !== el) {
+            this._historyChart.dispose();
             this._historyChart = null;
           }
           const buckets = this.detailSeries && Array.isArray(this.detailSeries.buckets)
             ? this.detailSeries.buckets : [];
-          if (!buckets.some((bucket) => isNum(bucket.mean))) return;
-          if (!window.Chart) {
+          if (!buckets.some((bucket) => isNum(bucket.mean))) {
+            if (this._historyChart) this._historyChart.clear();
+            return;
+          }
+          if (!window.echarts) {
             this.error = "Pustaka grafik gagal dimuat. Periksa koneksi jaringan lalu muat ulang halaman.";
             return;
           }
-          this._historyChart = createHistoryChart(canvas, {
+          this._historyChart = createHistoryChart(el, this._historyChart, {
             buckets: buckets,
             paramKey: this.selectedParam,
             spanHours: this.rangeInfo.hours,
@@ -1982,19 +2287,22 @@ if (!window.Vue) {
           });
         },
         renderCompareChart: function () {
-          const canvas = this.$refs.compareChart;
-          if (!canvas) return;
-          if (this._compareChart) {
-            this._compareChart.destroy();
+          const el = this.$refs.compareChart;
+          if (!el) return;
+          if (this._compareChart && this._compareChart.getDom && this._compareChart.getDom() !== el) {
+            this._compareChart.dispose();
             this._compareChart = null;
           }
           const devices = this.devices.slice();
-          if (!devices.length) return;
-          if (!window.Chart) {
+          if (!devices.length) {
+            if (this._compareChart) this._compareChart.clear();
+            return;
+          }
+          if (!window.echarts) {
             this.error = "Pustaka grafik gagal dimuat. Periksa koneksi jaringan lalu muat ulang halaman.";
             return;
           }
-          this._compareChart = createCompareChart(canvas, {
+          this._compareChart = createCompareChart(el, this._compareChart, {
             devices: devices,
             compareSeries: this.compareSeries,
             paramKey: this.compareParam,
@@ -2108,6 +2416,25 @@ if (!window.Vue) {
       ["rect", { width: "18", height: "18", x: "3", y: "3", rx: "2" }],
       ["path", { d: "M9 3v18" }],
       ["path", { d: "m14 9 3 3-3 3" }],
+    ],
+    ArrowUpRight: [
+      ["path", { d: "M7 7h10v10" }],
+      ["path", { d: "M7 17 17 7" }],
+    ],
+    LayoutGrid: [
+      ["rect", { width: "7", height: "7", x: "3", y: "3", rx: "1" }],
+      ["rect", { width: "7", height: "7", x: "14", y: "3", rx: "1" }],
+      ["rect", { width: "7", height: "7", x: "14", y: "14", rx: "1" }],
+      ["rect", { width: "7", height: "7", x: "3", y: "14", rx: "1" }],
+    ],
+    CheckCircle2: [
+      ["circle", { cx: "12", cy: "12", r: "10" }],
+      ["path", { d: "m9 12 2 2 4-4" }],
+    ],
+    Info: [
+      ["circle", { cx: "12", cy: "12", r: "10" }],
+      ["path", { d: "M12 16v-4" }],
+      ["path", { d: "M12 8h.01" }],
     ],
   };
 
