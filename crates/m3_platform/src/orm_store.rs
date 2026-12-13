@@ -1,19 +1,27 @@
+use std::collections::BTreeMap;
+
 use async_trait::async_trait;
 use chrono::{DateTime, TimeZone, Utc};
 use sea_orm::sea_query::OnConflict;
 use sea_orm::{
-    ActiveValue::NotSet, ColumnTrait, ConnectionTrait, Database, DatabaseConnection, DbErr,
-    EntityTrait, QueryFilter, QueryOrder, Schema, Set,
+    ActiveValue::NotSet, ColumnTrait, ConnectOptions, ConnectionTrait, Database,
+    DatabaseConnection, DbErr, EntityTrait, QueryFilter, QueryOrder, Schema, Set,
 };
+use serde::de::DeserializeOwned;
+use serde::Serialize;
 use soil_contracts::reading::NutrientCategory;
 use soil_contracts::{
-    Alert, AlertLevel, AlertSink, ContractError, DeviceId, PlotId, Provenance, QualityFlag,
-    ReadingSink, ReadingSource, ReadingWindow, Result, SoilReading,
+    Alert, AlertLevel, AlertSink, ContractError, DeviceId, GrowthStage, PlantCatalog, PlantId,
+    PlantProfile, PlotId, Priority, Provenance, QualityFlag, ReadingSink, ReadingSource,
+    ReadingWindow, Result, RiskKind, RiskLevel, RuleCondition, RuleRepository, SoilReading,
+    TreatmentRule, UserId,
 };
 
 use crate::aggregate::{validate_integrity, validate_reading};
 use crate::devices::DeviceMeta;
-use crate::entity::{alert, device, plot, plot_alias, reading};
+use crate::entity::{
+    alert, device, plant_profile, plot, plot_alias, plot_plant, reading, treatment_rule,
+};
 use crate::plots::PlotMeta;
 
 const MAX_ALERT_MESSAGE_CHARS: usize = 500;
@@ -158,15 +166,34 @@ impl OrmPlatform {
     /// Membuka koneksi ke PostgreSQL (mis. `postgres://postgres:pass@localhost:5432/smart_soil`)
     /// atau SQLite (`sqlite::memory:`), lalu menyiapkan tabel otomatis lewat ORM Schema.
     pub async fn connect(database_url: &str) -> Result<Self> {
-        let db = Database::connect(database_url).await.map_err(db_err)?;
+        let mut options = ConnectOptions::new(database_url.to_owned());
+        options
+            .max_connections(2)
+            .min_connections(0)
+            .idle_timeout(std::time::Duration::from_secs(20))
+            .connect_timeout(std::time::Duration::from_secs(10))
+            .acquire_timeout(std::time::Duration::from_secs(15));
+        Self::connect_with_options(options).await
+    }
+
+    async fn connect_with_options(options: ConnectOptions) -> Result<Self> {
+        let db = Database::connect(options).await.map_err(db_err)?;
         let platform = Self { db };
         platform.ensure_schema().await?;
         Ok(platform)
     }
 
     /// Database sementara di RAM (SQLite in-memory lewat SeaORM), khusus untuk tes dan demo offline.
+    /// Pool dikunci 1 koneksi berumur panjang agar tabel :memory: tidak terhapus saat pool recycle.
     pub async fn open_in_memory() -> Result<Self> {
-        Self::connect("sqlite::memory:").await
+        let never_recycle = std::time::Duration::from_secs(365 * 24 * 3600);
+        let mut options = ConnectOptions::new("sqlite::memory:".to_owned());
+        options
+            .max_connections(1)
+            .min_connections(1)
+            .max_lifetime(never_recycle)
+            .idle_timeout(never_recycle);
+        Self::connect_with_options(options).await
     }
 
     async fn ensure_schema(&self) -> Result<()> {
@@ -175,6 +202,9 @@ impl OrmPlatform {
         create_table(&self.db, plot::Entity).await?;
         create_table(&self.db, device::Entity).await?;
         create_table(&self.db, plot_alias::Entity).await?;
+        create_table(&self.db, plant_profile::Entity).await?;
+        create_table(&self.db, plot_plant::Entity).await?;
+        create_table(&self.db, treatment_rule::Entity).await?;
         Ok(())
     }
 
@@ -218,23 +248,25 @@ impl OrmPlatform {
             return Ok(0);
         }
         let now = Utc::now();
-        let mut models = Vec::with_capacity(readings.len());
-        for r in readings {
-            validate_reading(&r)?;
-            validate_integrity(&r, now)?;
-            models.push(reading::ActiveModel {
-                device_id: Set(r.device_id.to_string()),
-                ts_ms: Set(r.ts.timestamp_millis()),
-                plot_id: Set(r.plot_id.to_string()),
-                moisture: Set(f64::from(r.moisture_pct)),
-                temperature: Set(f64::from(r.temperature_c)),
-                ph: Set(f64::from(r.ph)),
-                ec: Set(f64::from(r.ec_ms_cm)),
-                quality: Set(quality_text(r.quality).to_string()),
-                npk_pct: Set(f64::from(r.npk_pct)),
-                npk_category: Set(nutrient_text(r.npk_category).to_string()),
-            });
-        }
+        let models = readings
+            .into_iter()
+            .map(|r| {
+                validate_reading(&r)?;
+                validate_integrity(&r, now)?;
+                Ok(reading::ActiveModel {
+                    device_id: Set(r.device_id.to_string()),
+                    ts_ms: Set(r.ts.timestamp_millis()),
+                    plot_id: Set(r.plot_id.to_string()),
+                    moisture: Set(f64::from(r.moisture_pct)),
+                    temperature: Set(f64::from(r.temperature_c)),
+                    ph: Set(f64::from(r.ph)),
+                    ec: Set(f64::from(r.ec_ms_cm)),
+                    quality: Set(quality_text(r.quality).to_string()),
+                    npk_pct: Set(f64::from(r.npk_pct)),
+                    npk_category: Set(nutrient_text(r.npk_category).to_string()),
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
 
         let total = models.len();
         for chunk in models.chunks(200) {
@@ -544,5 +576,245 @@ impl AlertSink for OrmPlatform {
             .await
             .map_err(db_err)?;
         Ok(())
+    }
+}
+
+fn encode_json<T: Serialize>(value: &T) -> Result<String> {
+    serde_json::to_string(value).map_err(|e| ContractError::Storage(e.to_string()))
+}
+
+fn decode_json<T: DeserializeOwned>(raw: &str) -> Result<T> {
+    serde_json::from_str(raw).map_err(|e| ContractError::Storage(e.to_string()))
+}
+
+fn plant_from_model(m: plant_profile::Model) -> Result<PlantProfile> {
+    let applicable_stages: Vec<GrowthStage> = decode_json(&m.applicable_stages_json)?;
+    Ok(PlantProfile {
+        plant_id: PlantId::new(m.plant_id),
+        display_name: m.display_name,
+        applicable_stages,
+        notes: m.notes,
+    })
+}
+
+fn rule_from_model(m: treatment_rule::Model) -> Result<TreatmentRule> {
+    let stage: Option<GrowthStage> = m.stage.as_deref().map(decode_json).transpose()?;
+    let risk_kind: RiskKind = decode_json(&m.risk_kind)?;
+    let min_level: RiskLevel = decode_json(&m.min_level)?;
+    let priority: Priority = decode_json(&m.priority)?;
+    let authored_by = UserId(parse_uuid(&m.authored_by)?);
+    Ok(TreatmentRule {
+        rule_id: m.rule_id,
+        plant_id: PlantId::new(m.plant_id),
+        stage,
+        condition: RuleCondition {
+            risk_kind,
+            min_level,
+        },
+        action: m.action,
+        priority,
+        rationale: m.rationale,
+        version: m.version,
+        authored_by,
+        updated_at: parse_time(m.updated_at_ms)?,
+    })
+}
+
+#[async_trait]
+impl PlantCatalog for OrmPlatform {
+    async fn list_plants(&self) -> Result<Vec<PlantProfile>> {
+        plant_profile::Entity::find()
+            .order_by_asc(plant_profile::Column::PlantId)
+            .all(&self.db)
+            .await
+            .map_err(db_err)?
+            .into_iter()
+            .map(plant_from_model)
+            .collect()
+    }
+
+    async fn add_plant(&self, profile: PlantProfile) -> Result<()> {
+        let existing = plant_profile::Entity::find_by_id(profile.plant_id.0.clone())
+            .one(&self.db)
+            .await
+            .map_err(db_err)?;
+        if existing.is_some() {
+            return Err(ContractError::Validation(format!(
+                "tanaman '{}' sudah terdaftar",
+                profile.plant_id
+            )));
+        }
+
+        let stages_json = encode_json(&profile.applicable_stages)?;
+        let model = plant_profile::ActiveModel {
+            plant_id: Set(profile.plant_id.0),
+            display_name: Set(profile.display_name),
+            applicable_stages_json: Set(stages_json),
+            notes: Set(profile.notes),
+        };
+        plant_profile::Entity::insert(model)
+            .exec(&self.db)
+            .await
+            .map_err(db_err)?;
+        Ok(())
+    }
+
+    async fn assign_plot(&self, plot_id: PlotId, plant_id: PlantId) -> Result<()> {
+        let exists = plant_profile::Entity::find_by_id(plant_id.0.clone())
+            .one(&self.db)
+            .await
+            .map_err(db_err)?
+            .is_some();
+        if !exists {
+            return Err(ContractError::NotFound(format!(
+                "tanaman '{plant_id}' belum terdaftar di katalog"
+            )));
+        }
+
+        let model = plot_plant::ActiveModel {
+            plot_id: Set(plot_id.to_string()),
+            plant_id: Set(plant_id.0),
+        };
+        plot_plant::Entity::insert(model)
+            .on_conflict(
+                OnConflict::column(plot_plant::Column::PlotId)
+                    .update_column(plot_plant::Column::PlantId)
+                    .to_owned(),
+            )
+            .exec(&self.db)
+            .await
+            .map_err(db_err)?;
+        Ok(())
+    }
+
+    async fn plots_by_plant(&self, plant_id: &PlantId) -> Result<Vec<PlotId>> {
+        plot_plant::Entity::find()
+            .filter(plot_plant::Column::PlantId.eq(plant_id.0.clone()))
+            .all(&self.db)
+            .await
+            .map_err(db_err)?
+            .into_iter()
+            .map(|row| parse_uuid(&row.plot_id).map(PlotId))
+            .collect()
+    }
+}
+
+#[async_trait]
+impl RuleRepository for OrmPlatform {
+    async fn list_rules(&self, plant_id: &PlantId) -> Result<Vec<TreatmentRule>> {
+        let rows = treatment_rule::Entity::find()
+            .filter(treatment_rule::Column::PlantId.eq(plant_id.0.clone()))
+            .order_by_asc(treatment_rule::Column::RuleId)
+            .order_by_asc(treatment_rule::Column::VersionNum)
+            .all(&self.db)
+            .await
+            .map_err(db_err)?;
+
+        let latest_by_id: BTreeMap<String, treatment_rule::Model> =
+            rows.into_iter().fold(BTreeMap::new(), |mut acc, row| {
+                acc.insert(row.rule_id.clone(), row);
+                acc
+            });
+
+        latest_by_id.into_values().map(rule_from_model).collect()
+    }
+
+    async fn upsert_rule(&self, rule: TreatmentRule) -> Result<()> {
+        let latest = treatment_rule::Entity::find()
+            .filter(treatment_rule::Column::RuleId.eq(rule.rule_id.clone()))
+            .order_by_desc(treatment_rule::Column::VersionNum)
+            .one(&self.db)
+            .await
+            .map_err(db_err)?;
+        let next_ver = latest.map_or(1, |m| m.version_num + 1);
+
+        let stage_json = rule.stage.as_ref().map(encode_json).transpose()?;
+        let model = treatment_rule::ActiveModel {
+            rule_id: Set(rule.rule_id),
+            version_num: Set(next_ver),
+            plant_id: Set(rule.plant_id.0),
+            stage: Set(stage_json),
+            risk_kind: Set(encode_json(&rule.condition.risk_kind)?),
+            min_level: Set(encode_json(&rule.condition.min_level)?),
+            action: Set(rule.action),
+            priority: Set(encode_json(&rule.priority)?),
+            rationale: Set(rule.rationale),
+            version: Set(format!("v{next_ver}")),
+            authored_by: Set(rule.authored_by.0.to_string()),
+            updated_at_ms: Set(Utc::now().timestamp_millis()),
+        };
+
+        treatment_rule::Entity::insert(model)
+            .exec(&self.db)
+            .await
+            .map_err(db_err)?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn orm_plant_catalog_and_rules_persist_and_version() {
+        let db = OrmPlatform::open_in_memory().await.unwrap();
+        let nanas = PlantId::new("nanas");
+
+        db.add_plant(PlantProfile {
+            plant_id: nanas.clone(),
+            display_name: "Nanas".into(),
+            applicable_stages: vec![GrowthStage::Flowering, GrowthStage::Fruiting],
+            notes: Some("Peka genangan".into()),
+        })
+        .await
+        .unwrap();
+
+        assert!(db
+            .add_plant(PlantProfile {
+                plant_id: nanas.clone(),
+                display_name: "Duplikat".into(),
+                applicable_stages: vec![],
+                notes: None,
+            })
+            .await
+            .is_err());
+
+        let plot_id = PlotId::new();
+        db.assign_plot(plot_id, nanas.clone()).await.unwrap();
+        assert_eq!(db.plots_by_plant(&nanas).await.unwrap(), vec![plot_id]);
+        assert_eq!(db.list_plants().await.unwrap().len(), 1);
+
+        let base_rule = TreatmentRule {
+            rule_id: "R-NANAS-1".into(),
+            plant_id: nanas.clone(),
+            stage: Some(GrowthStage::Flowering),
+            condition: RuleCondition {
+                risk_kind: RiskKind::Dryness,
+                min_level: RiskLevel::High,
+            },
+            action: "Siram 1x".into(),
+            priority: Priority::Normal,
+            rationale: "Uji v1".into(),
+            version: String::new(),
+            authored_by: UserId::new(),
+            updated_at: Utc::now(),
+        };
+        db.upsert_rule(base_rule.clone()).await.unwrap();
+        let v1 = db.list_rules(&nanas).await.unwrap();
+        assert_eq!(v1.len(), 1);
+        assert_eq!(v1[0].version, "v1");
+
+        db.upsert_rule(TreatmentRule {
+            action: "Siram 2x".into(),
+            priority: Priority::Urgent,
+            ..base_rule
+        })
+        .await
+        .unwrap();
+        let v2 = db.list_rules(&nanas).await.unwrap();
+        assert_eq!(v2.len(), 1);
+        assert_eq!(v2[0].version, "v2");
+        assert_eq!(v2[0].action, "Siram 2x");
     }
 }

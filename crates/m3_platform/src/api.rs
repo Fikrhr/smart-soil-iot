@@ -15,8 +15,8 @@ use axum::{Json, Router};
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use soil_contracts::{
-    Alert, AnalysisResult, Analyzer, ContractError, DeviceId, Parameter, PlotId, ReadingSource,
-    SoilReading,
+    Alert, AlertLevel, AlertSink, AnalysisResult, Analyzer, ContractError, DeviceId, Parameter,
+    PlotId, Provenance, ReadingSource, RiskKind, RiskLevel, RiskScore, SoilReading,
 };
 use std::sync::Arc;
 
@@ -34,8 +34,9 @@ const JS_PURE: &str = include_str!("../../../web/js/pure.js");
 const JS_API: &str = include_str!("../../../web/js/api.js");
 const JS_CHARTS: &str = include_str!("../../../web/js/charts.js");
 const JS_EXPERT: &str = include_str!("../../../web/js/expert.js");
+const JS_PLUGINS: &str = include_str!("../../../web/js/plugins.js");
 
-const DEFAULT_EXPECTED_SECS: i64 = 600;
+const DEFAULT_EXPECTED_SECS: i64 = 30;
 const MAX_RANGE_HOURS: i64 = 24 * 366;
 const DEFAULT_RANGE_HOURS: i64 = 24;
 const DEFAULT_SLOTS: usize = 24;
@@ -169,6 +170,7 @@ async fn js_module(Path(file): Path<String>) -> Response {
         "api.js" => JS_API,
         "charts.js" => JS_CHARTS,
         "expert.js" => JS_EXPERT,
+        "plugins.js" => JS_PLUGINS,
         _ => return StatusCode::NOT_FOUND.into_response(),
     };
     (
@@ -355,14 +357,16 @@ async fn health(
 ) -> ApiResult<HealthResponse> {
     let now = Utc::now();
     let expected = q.expected_interval_secs.unwrap_or(DEFAULT_EXPECTED_SECS);
-    let mut readings = s
+    let recent = s
         .platform
         .window(&id, now - Duration::hours(DEFAULT_RANGE_HOURS), now)
         .await?
         .readings;
-    if readings.is_empty() {
-        readings.extend(s.platform.latest(&id).await?);
-    }
+    let readings = if recent.is_empty() {
+        s.platform.latest(&id).await?.into_iter().collect()
+    } else {
+        recent
+    };
     let device_id = readings.last().map(|r| r.device_id);
     Ok(Json(HealthResponse {
         plot_id: id,
@@ -386,13 +390,19 @@ async fn health_device(
         .expected_interval_secs
         .unwrap_or(DEFAULT_EXPECTED_SECS)
         .max(1);
-    let mut readings = s
+    let recent = s
         .platform
         .window_for_device(&id, now - Duration::hours(DEFAULT_RANGE_HOURS), now)
         .await?;
-    if readings.is_empty() {
-        readings.extend(s.platform.latest_for_device(&id).await?);
-    }
+    let readings = if recent.is_empty() {
+        s.platform
+            .latest_for_device(&id)
+            .await?
+            .into_iter()
+            .collect()
+    } else {
+        recent
+    };
     Ok(Json(DeviceHealthResponse {
         device_id: id,
         plot_id: device.plot_id,
@@ -665,13 +675,95 @@ struct IngestResult {
     inserted: bool,
 }
 
+fn risk_alert_label(kind: RiskKind) -> &'static str {
+    match kind {
+        RiskKind::Waterlogging => "Risiko genangan air",
+        RiskKind::Dryness => "Risiko kekeringan",
+        RiskKind::PhShift => "Risiko pergeseran pH",
+        RiskKind::EcAnomaly => "Risiko anomali EC",
+    }
+}
+
+fn risk_to_alert(
+    plot_id: PlotId,
+    now: DateTime<Utc>,
+    risk: &RiskScore,
+    provenance: &Provenance,
+    existing: &[Alert],
+    cooldown: Duration,
+) -> Option<Alert> {
+    let (level, status_txt) = match risk.level {
+        RiskLevel::Critical => (AlertLevel::Critical, "kritis"),
+        RiskLevel::High => (AlertLevel::Warning, "tinggi"),
+        RiskLevel::Low | RiskLevel::Medium => return None,
+    };
+    let pct = (risk.score.clamp(0.0, 1.0) * 100.0).round() as u32;
+    let message = format!("{} {} ({}%)", risk_alert_label(risk.kind), status_txt, pct);
+    let is_recent_dup = existing.iter().any(|prev| {
+        prev.level == level && prev.message == message && (now - prev.ts).abs() < cooldown
+    });
+    (!is_recent_dup).then(|| Alert {
+        plot_id,
+        ts: now,
+        level,
+        message,
+        provenance: provenance.clone(),
+    })
+}
+
+async fn maybe_raise_alerts(state: &AppState, plot_id: PlotId, now: DateTime<Utc>) {
+    let Some(analyzer) = state.analyzer.as_ref() else {
+        return;
+    };
+    let Ok(window) = state
+        .platform
+        .window(&plot_id, now - Duration::hours(2), now)
+        .await
+    else {
+        return;
+    };
+    let Ok(analysis) = analyzer.analyze(&window).await else {
+        return;
+    };
+    let existing = state
+        .platform
+        .alerts_for(&plot_id)
+        .await
+        .unwrap_or_default();
+    let cooldown = Duration::seconds(OVERVIEW_ALERT_COOLDOWN_SECS);
+
+    let candidates: Vec<Alert> = analysis
+        .risks
+        .iter()
+        .filter_map(|risk| {
+            risk_to_alert(
+                plot_id,
+                now,
+                risk,
+                &analysis.provenance,
+                &existing,
+                cooldown,
+            )
+        })
+        .collect();
+
+    for alert in candidates {
+        let _ = state.platform.raise(alert).await;
+    }
+}
+
 async fn post_reading(
     State(s): State<AppState>,
     headers: HeaderMap,
     Json(reading): Json<SoilReading>,
 ) -> Result<(StatusCode, Json<IngestResult>), ApiError> {
     check_token(&s, &headers)?;
+    let plot_id = reading.plot_id;
+    let ts = reading.ts;
     let inserted = s.platform.ingest_checked(reading).await?;
+    if inserted {
+        maybe_raise_alerts(&s, plot_id, ts).await;
+    }
     let status = if inserted {
         StatusCode::ACCEPTED
     } else {
@@ -704,13 +796,29 @@ async fn post_batch(
         duplicates: 0,
         rejected: 0,
     };
+    let mut latest_by_plot = std::collections::HashMap::<PlotId, DateTime<Utc>>::new();
     for reading in readings {
+        let (plot_id, ts) = (reading.plot_id, reading.ts);
         match s.platform.ingest_checked(reading).await {
-            Ok(true) => result.inserted += 1,
+            Ok(true) => {
+                result.inserted += 1;
+                latest_by_plot
+                    .entry(plot_id)
+                    .and_modify(|prev| {
+                        if ts > *prev {
+                            *prev = ts;
+                        }
+                    })
+                    .or_insert(ts);
+            }
             Ok(false) => result.duplicates += 1,
             Err(ContractError::Validation(_)) => result.rejected += 1,
             Err(error) => return Err(error.into()),
         }
+    }
+
+    for (plot_id, ts) in latest_by_plot {
+        maybe_raise_alerts(&s, plot_id, ts).await;
     }
 
     Ok((StatusCode::ACCEPTED, Json(result)))

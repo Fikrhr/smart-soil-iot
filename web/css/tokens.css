@@ -23,7 +23,11 @@
   --none-bg: #e9efe9;
   --none-fg: #4a5950;
   --shadow: 0 10px 30px rgba(23, 62, 39, 0.07);
-  --radius: 16px;
+  --radius: 10px;
+  --radius-sm: 6px;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
   --control-h: 40px;
   --btn-bg: #2f7d4f;
   --btn-bg-hover: #1f5c3a;
@@ -92,7 +96,18 @@ body {
   overflow-x: hidden;
   background: var(--bg);
   color: var(--text);
-  font: 14.5px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif;
+  font: 14.5px/1.55 var(--font-sans);
+}
+
+h1, h2 {
+  font-family: var(--font-sans);
+  letter-spacing: -0.02em;
+}
+
+.mono-num {
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
 }
 
 button, select, input { font: inherit; }

@@ -157,3 +157,64 @@ fn suspect_readings_lower_pipeline_confidence() {
     assert!(suspect_res.risks[0].confidence.value() < good_res.risks[0].confidence.value());
     assert!((suspect_res.risks[0].confidence.value() - 0.2).abs() < 1e-6);
 }
+
+#[test]
+fn risks_follow_latest_smoothed_state_after_dry_to_waterlogged_transition() {
+    use soil_contracts::{RiskKind, RiskLevel};
+
+    let (dev, plot) = (DeviceId::new(), PlotId::new());
+    let t0 = Utc::now() - Duration::hours(6);
+    // 40 sampel awal kering 0% (simulasi data historis sebelumnya),
+    // lalu 10 sampel terakhir tergenang 100% (kondisi sensor aktual saat ini).
+    let readings: Vec<SoilReading> = (0..50)
+        .map(|i| SoilReading {
+            device_id: dev,
+            plot_id: plot,
+            ts: t0 + Duration::minutes(5 * i as i64),
+            moisture_pct: if i < 40 { 0.0 } else { 100.0 },
+            temperature_c: 28.0,
+            npk_pct: 50.0,
+            npk_category: soil_contracts::reading::NutrientCategory::Ideal,
+            ph: if i < 40 { 9.5 } else { 4.5 },
+            ec_ms_cm: 0.5,
+            quality: QualityFlag::Good,
+        })
+        .collect();
+    let window = ReadingWindow {
+        plot_id: plot,
+        from: t0,
+        to: t0 + Duration::minutes(5 * 50),
+        readings,
+    };
+
+    let result = process_soil_pipeline(&window).unwrap();
+    let wet = result
+        .risks
+        .iter()
+        .find(|r| r.kind == RiskKind::Waterlogging)
+        .unwrap();
+    let dry = result
+        .risks
+        .iter()
+        .find(|r| r.kind == RiskKind::Dryness)
+        .unwrap();
+    let ph_risk = result
+        .risks
+        .iter()
+        .find(|r| r.kind == RiskKind::PhShift)
+        .unwrap();
+
+    assert_eq!(wet.level, RiskLevel::Critical);
+    assert_eq!(dry.level, RiskLevel::Low);
+    assert_eq!(ph_risk.level, RiskLevel::Low);
+    assert!(result
+        .provenance
+        .inputs
+        .iter()
+        .any(|s| s == "risk_basis=latest_sma_3"));
+    assert!(result
+        .provenance
+        .inputs
+        .iter()
+        .any(|s| s == "current_moisture_pct=100.00"));
+}

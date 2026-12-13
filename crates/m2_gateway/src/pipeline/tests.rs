@@ -7,7 +7,7 @@ fn test_end_to_end_pure_pipeline_and_offline_reconnect() {
 
     let raw1 = RawReading {
         event_id: "evt-100".to_string(),
-        device_id: "ESP32-GAMBUT-01".to_string(),
+        device_id: "esp32-gambut-01".to_string(),
         ts: "2026-11-01T10:00:00Z".to_string(),
         timestamp_sec: 1000,
         moisture_raw: 65.0,
@@ -30,7 +30,7 @@ fn test_end_to_end_pure_pipeline_and_offline_reconnect() {
     };
     let raw2 = RawReading {
         event_id: "evt-101".to_string(),
-        device_id: "ESP32-GAMBUT-01".to_string(),
+        device_id: "esp32-gambut-01".to_string(),
         ts: "2026-11-01T10:00:20Z".to_string(),
         timestamp_sec: 1020,
         moisture_raw: 62.0,
@@ -69,7 +69,7 @@ fn test_process_m1_snapshot_json_end_to_end() {
         &s0,
         m1_json,
         "evt-m1-e2e",
-        "ESP32-GAMBUT-01",
+        "esp32-gambut-01",
         "2026-12-03T08:00:00Z",
         1000,
         "MQTT",

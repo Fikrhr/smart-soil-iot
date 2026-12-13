@@ -1,0 +1,14 @@
+[package]
+name = "analytics_threshold"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+m6_plugin = { path = "../..", default-features = false }
+m4_analytics = { path = "../../../m4_analytics" }
+
+[workspace]

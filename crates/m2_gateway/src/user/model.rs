@@ -1,32 +1,128 @@
 // ============================================================================
 // FILE: src/user/model.rs
-// STATUS: 100% PURE FUNCTIONS & IMMUTABLE DATA STRUCTURES (Autentikasi & User)
+// STATUS: 100% PURE FUNCTIONS & IMMUTABLE DATA STRUCTURES (Tanpa `mut`, Early Return)
+// FITUR : Registrasi Mandiri, Validasi Password Kuat, Lupa Password, & Manajemen Peran
 // ============================================================================
 
 use super::Kepemilikan;
 use crate::rbac::Role;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 /// Struktur Pengguna Sistem Smart Soil IoT.
-/// Catatan Keamanan: Field `password` memakai `skip_serializing` agar password
-/// tidak pernah bocor keluar ke JSON response API.
+/// Field `password` memakai `skip_serializing` agar tidak pernah bocor ke JSON response API.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct User {
+    #[serde(default)]
+    pub id: String,
     pub username: String,
+    #[serde(default)]
+    pub email: String,
     pub role: Role,
     pub perangkat: Vec<String>,
     #[serde(default, skip_serializing)]
     pub password: Option<String>,
 }
 
+/// Fungsi murni deterministik: Membentuk ID unik pengguna (`usr-<slug>`) tanpa mutasi.
+pub fn buat_id_user_murni(username: &str) -> String {
+    let slug: String = username
+        .trim()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    format!("usr-{slug}")
+}
+
+/// Fungsi murni: Validasi format dasar alamat email.
+fn validasi_email_murni(email: &str) -> Result<String, String> {
+    let clean = email.trim().to_lowercase();
+    let Some((lokal, domain)) = clean.split_once('@') else {
+        return Err("Format email tidak valid (harus memuat '@')".to_string());
+    };
+    if lokal.is_empty() || !domain.contains('.') || domain.starts_with('.') || domain.ends_with('.')
+    {
+        return Err("Format domain email tidak valid".to_string());
+    }
+    Ok(clean)
+}
+
+/// Fungsi murni: Validasi syarat password akun baru / reset password:
+/// minimal 8 karakter, memuat minimal 1 huruf besar (A-Z), dan minimal 1 angka (0-9).
+pub fn validasi_password_kuat_murni(password: &str) -> Result<String, String> {
+    let clean = password.trim();
+    if clean.chars().count() < 8 {
+        return Err("Password minimal 8 karakter".to_string());
+    }
+    if !clean.chars().any(|c| c.is_ascii_uppercase()) {
+        return Err("Password harus mengandung minimal 1 huruf besar".to_string());
+    }
+    if !clean.chars().any(|c| c.is_ascii_digit()) {
+        return Err("Password harus mengandung minimal 1 angka".to_string());
+    }
+    Ok(clean.to_string())
+}
+
+/// Fungsi murni: Menentukan role yang diizinkan saat pendaftaran mandiri (Self-Register).
+/// Menolak keras percobaan mendaftar sebagai `Admin` dari halaman publik.
+fn tentukan_role_register_mandiri(requested_role: Option<&str>) -> Result<Role, String> {
+    let Some(raw) = requested_role.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(Role::Operator);
+    };
+    let Some(parsed) = Role::from_str_role(raw) else {
+        return Err(format!(
+            "Peran '{raw}' tidak dikenali (pilih Petani atau Peneliti)"
+        ));
+    };
+    if parsed == Role::Admin {
+        return Err(
+            "Akses ditolak: Pendaftaran mandiri tidak diizinkan memilih peran Admin".to_string(),
+        );
+    }
+    Ok(parsed)
+}
+
 impl User {
-    /// Fungsi murni: Membuat data user baru.
+    /// Fungsi murni: Membuat pengguna baru lengkap dengan ID deterministik dan email default.
     pub fn new(username: &str, role: Role) -> Self {
+        let clean = username.trim();
+        let email_local: String = clean
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() {
+                    c.to_ascii_lowercase()
+                } else {
+                    '.'
+                }
+            })
+            .collect();
+        let clean_local = email_local.trim_matches('.');
+        let fallback_local = if clean_local.is_empty() {
+            "user"
+        } else {
+            clean_local
+        };
         Self {
-            username: username.trim().to_string(),
+            id: buat_id_user_murni(clean),
+            username: clean.to_string(),
+            email: format!("{fallback_local}@smartsoil.id"),
             role,
             perangkat: Vec::new(),
             password: None,
+        }
+    }
+
+    /// Fungsi murni & Immutable: Menetapkan alamat email pengguna.
+    pub fn with_email(self, email: &str) -> Self {
+        Self {
+            email: email.trim().to_lowercase(),
+            ..self
         }
     }
 
@@ -38,40 +134,29 @@ impl User {
         }
     }
 
-    /// Fungsi murni & Immutable: Menghasilkan `User` baru dengan role yang diperbarui.
+    /// Fungsi murni & Immutable: Menghasilkan `User` baru dengan peran (`Role`) yang diperbarui.
     pub fn with_role(&self, role_baru: Role) -> Self {
         Self {
-            username: self.username.clone(),
             role: role_baru,
-            perangkat: self.perangkat.clone(),
-            password: self.password.clone(),
+            ..self.clone()
         }
     }
 
-    /// Bukti Pemrograman Fungsional (Immutability & Higher-Order Function):
-    /// Menambahkan perangkat baru ke akun user menggunakan `.chain()` tanpa mutasi.
+    /// Fungsi murni & Immutable: Menambahkan perangkat ke daftar milik user menggunakan `.chain()`.
     pub fn tambah_perangkat_murni(&self, device_id: &str) -> Self {
-        let sudah_ada = self.perangkat.iter().any(|id| id == device_id);
-        let perangkat_baru = if sudah_ada {
-            self.perangkat.clone()
-        } else {
-            self.perangkat
-                .iter()
-                .cloned()
-                .chain(std::iter::once(device_id.to_string()))
-                .collect()
-        };
-        Self {
-            username: self.username.clone(),
-            role: self.role.clone(),
-            perangkat: perangkat_baru,
-            password: self.password.clone(),
+        if self.memiliki(device_id) {
+            return self.clone();
         }
-    }
-
-    /// Kompatibilitas method (wrapper mutabel).
-    pub fn tambah_perangkat(&mut self, device_id: &str) {
-        *self = self.tambah_perangkat_murni(device_id);
+        let perangkat_baru = self
+            .perangkat
+            .iter()
+            .cloned()
+            .chain(std::iter::once(device_id.to_string()))
+            .collect();
+        Self {
+            perangkat: perangkat_baru,
+            ..self.clone()
+        }
     }
 
     /// Fungsi murni: Mengecek apakah user memiliki perangkat tertentu.
@@ -80,27 +165,111 @@ impl User {
     }
 }
 
-/// Memverifikasi username & password secara fungsional murni tanpa side-effect.
+/// Autentikasi (*Authentication*): Memverifikasi username & password secara fungsional murni.
 pub fn verifikasi_login<'a>(
     users: &'a [User],
     username: &str,
     password: &str,
 ) -> Result<&'a User, String> {
     let clean_user = username.trim();
-    users
+    let user = users
         .iter()
         .find(|u| u.username == clean_user)
-        .and_then(|u| match &u.password {
-            Some(p) if p == password => Some(u),
-            _ => None,
-        })
-        .ok_or_else(|| "Username atau password salah".to_string())
+        .ok_or_else(|| "Username atau password salah".to_string())?;
+
+    match user.password.as_deref() {
+        Some(saved) if saved == password => Ok(user),
+        _ => Err("Username atau password salah".to_string()),
+    }
 }
 
-/// Menambahkan user baru secara immutable menggunakan `.chain()`.
-pub fn tambah_user_murni(
+/// Registrasi Mandiri (*Self-Registration*):
+/// Mengizinkan Petani (`Operator`) atau Peneliti (`Viewer`) membuat akun sendiri dengan aman:
+/// - Username bebas (boleh memakai spasi atau huruf biasa tanpa garis bawah).
+/// - Password wajib minimal 8 karakter, ada huruf besar, dan ada angka.
+/// - Dilarang memilih role `Admin`.
+pub fn register_mandiri_murni(
     users: &[User],
     username: &str,
+    email: &str,
+    password: &str,
+    requested_role: Option<&str>,
+) -> Result<Vec<User>, String> {
+    let clean_name = username.trim();
+    if clean_name.is_empty() {
+        return Err("Username tidak boleh kosong".to_string());
+    }
+    let clean_email = validasi_email_murni(email)?;
+    let valid_pass = validasi_password_kuat_murni(password)?;
+    let role = tentukan_role_register_mandiri(requested_role)?;
+
+    if users
+        .iter()
+        .any(|u| u.username.eq_ignore_ascii_case(clean_name))
+    {
+        return Err(format!("Username '{clean_name}' sudah terdaftar"));
+    }
+    if users
+        .iter()
+        .any(|u| !u.email.is_empty() && u.email.eq_ignore_ascii_case(&clean_email))
+    {
+        return Err(format!("Email '{clean_email}' sudah terdaftar"));
+    }
+
+    let user_baru = User::new(clean_name, role)
+        .with_email(&clean_email)
+        .with_password(&valid_pass);
+
+    Ok(users
+        .iter()
+        .cloned()
+        .chain(std::iter::once(user_baru))
+        .collect())
+}
+
+/// Lupa Password (*Reset Password* tanpa OTP):
+/// Memverifikasi kecocokan `username` + `email` yang terdaftar, lalu memperbarui password secara imutabel.
+pub fn reset_password_murni(
+    users: &[User],
+    username: &str,
+    email: &str,
+    new_password: &str,
+) -> Result<Vec<User>, String> {
+    let clean_name = username.trim();
+    if clean_name.is_empty() {
+        return Err("Username wajib diisi".to_string());
+    }
+    let clean_email = validasi_email_murni(email)?;
+    let valid_pass = validasi_password_kuat_murni(new_password)?;
+
+    let matched = users.iter().any(|u| {
+        u.username.eq_ignore_ascii_case(clean_name)
+            && !u.email.is_empty()
+            && u.email.eq_ignore_ascii_case(&clean_email)
+    });
+    if !matched {
+        return Err("Username dan email tidak cocok dengan akun mana pun".to_string());
+    }
+
+    let next_users = users
+        .iter()
+        .map(|u| {
+            if u.username.eq_ignore_ascii_case(clean_name) {
+                u.clone().with_password(&valid_pass)
+            } else {
+                u.clone()
+            }
+        })
+        .collect();
+
+    Ok(next_users)
+}
+
+/// Manajemen User oleh Admin: Menambahkan pengguna baru dengan validasi password yang sama.
+pub fn tambah_user_dengan_email_murni(
+    users: &[User],
+    username: &str,
+    email: Option<&str>,
     password: &str,
     role: Role,
 ) -> Result<Vec<User>, String> {
@@ -108,19 +277,46 @@ pub fn tambah_user_murni(
     if clean_name.is_empty() {
         return Err("Username tidak boleh kosong".to_string());
     }
-    if password.trim().len() < 4 {
-        return Err("Password minimal 4 karakter".to_string());
-    }
-    if users.iter().any(|u| u.username == clean_name) {
+    let valid_pass = validasi_password_kuat_murni(password)?;
+    if users
+        .iter()
+        .any(|u| u.username.eq_ignore_ascii_case(clean_name))
+    {
         return Err(format!("Username '{clean_name}' sudah terdaftar"));
     }
 
-    let user_baru = User::new(clean_name, role).with_password(password.trim());
+    let default_user = User::new(clean_name, role.clone());
+    let resolved_email = match email.map(str::trim).filter(|e| !e.is_empty()) {
+        Some(raw_email) => validasi_email_murni(raw_email)?,
+        None => default_user.email.clone(),
+    };
+
+    if users
+        .iter()
+        .any(|u| !u.email.is_empty() && u.email.eq_ignore_ascii_case(&resolved_email))
+    {
+        return Err(format!("Email '{resolved_email}' sudah terdaftar"));
+    }
+
+    let user_baru = default_user
+        .with_email(&resolved_email)
+        .with_password(&valid_pass);
+
     Ok(users
         .iter()
         .cloned()
         .chain(std::iter::once(user_baru))
         .collect())
+}
+
+/// Manajemen User oleh Admin (kompatibel): Menambahkan user baru secara immutable menggunakan `.chain()`.
+pub fn tambah_user_murni(
+    users: &[User],
+    username: &str,
+    password: &str,
+    role: Role,
+) -> Result<Vec<User>, String> {
+    tambah_user_dengan_email_murni(users, username, None, password, role)
 }
 
 /// Mengubah role user secara immutable menggunakan `.map()`, serta mencegah
@@ -173,18 +369,21 @@ pub fn hapus_user_murni(users: &[User], target_username: &str) -> Result<Vec<Use
         .collect())
 }
 
-/// Fungsi murni (HOF): Menyinkronkan daftar `perangkat` pada setiap `User` berdasarkan `Kepemilikan`.
+/// Fungsi murni (HOF tanpa `mut`): Menyinkronkan daftar `perangkat` terurut pada setiap `User`
+/// menggunakan `BTreeSet` berdasarkan pemetaan `Kepemilikan`.
 pub fn sinkron_perangkat_user_murni(users: &[User], kepemilikan: &Kepemilikan) -> Vec<User> {
     users
         .iter()
         .map(|u| {
-            let mut milik = kepemilikan.perangkat_milik(&u.username);
-            milik.sort();
+            let milik_terurut: Vec<String> = kepemilikan
+                .perangkat_milik(&u.username)
+                .into_iter()
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
             User {
-                username: u.username.clone(),
-                role: u.role.clone(),
-                perangkat: milik,
-                password: u.password.clone(),
+                perangkat: milik_terurut,
+                ..u.clone()
             }
         })
         .collect()
@@ -196,20 +395,61 @@ mod tests {
 
     #[test]
     fn test_authentication_and_role_management_pure() {
-        let u_admin = User::new("admin_utama", Role::Admin).with_password("admin123");
+        let u_admin = User::new("admin_utama", Role::Admin)
+            .with_email("admin@smartsoil.id")
+            .with_password("admin123");
         let users0 = vec![u_admin];
 
-        let users1 = tambah_user_murni(&users0, "petani_budi", "budi123", Role::Operator).unwrap();
-        assert_eq!(users0.len(), 1);
+        assert!(ubah_role_murni(&users0, "admin_utama", Role::Viewer).is_err());
+
+        // Password lemah (tanpa huruf besar / kurang dari 8 karakter) ditolak
+        assert!(register_mandiri_murni(
+            &users0,
+            "Rahmat",
+            "rahmat@desa.id",
+            "rahmat12",
+            Some("Operator")
+        )
+        .is_err());
+
+        // Username bebas tanpa '_' + password kuat (8+ karakter, huruf besar, angka) berhasil
+        let users1 = register_mandiri_murni(
+            &users0,
+            "Rahmat Hidayat",
+            "rahmat@desa.id",
+            "Rahmat123",
+            Some("Peneliti"),
+        )
+        .unwrap();
         assert_eq!(users1.len(), 2);
+        let registered = verifikasi_login(&users1, "Rahmat Hidayat", "Rahmat123").unwrap();
+        assert_eq!(registered.id, "usr-rahmat-hidayat");
+        assert_eq!(registered.role, Role::Viewer);
+        assert!(registered.perangkat.is_empty());
 
-        assert!(verifikasi_login(&users1, "petani_budi", "budi123").is_ok());
-        assert!(verifikasi_login(&users1, "petani_budi", "salah").is_err());
+        // Lupa password dengan username + email cocok berhasil
+        let users_reset =
+            reset_password_murni(&users1, "Rahmat Hidayat", "rahmat@desa.id", "Baru9876").unwrap();
+        assert!(verifikasi_login(&users_reset, "Rahmat Hidayat", "Baru9876").is_ok());
+        assert!(
+            reset_password_murni(&users_reset, "Rahmat Hidayat", "salah@desa.id", "Baru9876")
+                .is_err()
+        );
 
-        let users2 = ubah_role_murni(&users1, "petani_budi", Role::Viewer).unwrap();
-        assert_eq!(users1[1].role, Role::Operator);
-        assert_eq!(users2[1].role, Role::Viewer);
+        // Percobaan daftar sebagai Admin ditolak
+        assert!(register_mandiri_murni(
+            &users_reset,
+            "penyusup",
+            "hacker@jahat.com",
+            "Hack1234",
+            Some("Admin")
+        )
+        .is_err());
 
-        assert!(hapus_user_murni(&users2, "admin_utama").is_err());
+        let users2 = ubah_role_murni(&users_reset, "Rahmat Hidayat", Role::Operator).unwrap();
+        assert_eq!(users2[1].role, Role::Operator);
+
+        let users3 = hapus_user_murni(&users2, "Rahmat Hidayat").unwrap();
+        assert_eq!(users3.len(), 1);
     }
 }

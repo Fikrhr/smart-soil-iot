@@ -1,0 +1,8 @@
+id = "ext.ec_salinity"
+name = "Salinity and pH analyzer"
+version = "0.1.0"
+kind = "analytics"
+description = "Independent plugin: flags soil salinity from EC and pH drift away from the peat range"
+requires_contracts_major = 0
+library = "ec_salinity"
+source = "."

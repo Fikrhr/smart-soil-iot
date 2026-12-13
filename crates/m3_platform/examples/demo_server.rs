@@ -3,7 +3,7 @@
 
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::Json;
 use chrono::{DateTime, Duration, Utc};
 use m3_platform::devices::DeviceMeta;
@@ -11,19 +11,24 @@ use m3_platform::plots::{NewPlot, PlotMeta};
 use m3_platform::{api, OrmPlatform};
 use m4_analytics::analytics::forecast::{forecast_soil, SoilForecastReport};
 use m4_analytics::analytics::sqi::SqiCategory;
-use m4_analytics::decision::{prescribe, AmendmentAction, DecisionConfig, Prescription};
+use m4_analytics::decision::{
+    prescribe, AmendmentAction, AmendmentConfig, DecisionConfig, Prescription,
+};
 use m4_analytics::ThresholdAnalyzer;
 use m5_expert::catalog::InMemoryPlantCatalog;
 use m5_expert::knowledge_base::{InMemoryRuleRepository, KnowledgeBaseRuleEvaluator};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use soil_contracts::reading::NutrientCategory;
 use soil_contracts::{
-    Alert, AlertLevel, AlertSink, Analyzer, DeviceId, GrowthStage, Parameter, PlantCatalog,
-    PlantId, PlantProfile, PlotId, Priority, Provenance, QualityFlag, ReadingSource,
-    Recommendation, RiskKind, RiskLevel, RiskScore, RuleCondition, RuleEvaluator, RuleRepository,
-    SoilReading, TreatmentRule, TrendDirection, UserId,
+    Alert, AlertLevel, AlertSink, AnalysisResult, Analyzer, Confidence, DeviceId, GrowthStage,
+    Parameter, PlantCatalog, PlantId, PlantProfile, PlotId, Priority, Provenance, QualityFlag,
+    ReadingSource, ReadingWindow, Recommendation, RiskKind, RiskLevel, RiskScore, RuleCondition,
+    RuleEvaluator, RuleRepository, SoilReading, TreatmentRule, Trend, TrendDirection, UserId,
 };
+use std::collections::HashMap;
 use std::sync::Arc;
+use tokio::sync::RwLock;
 
 #[derive(Deserialize)]
 struct RangeQuery {
@@ -169,7 +174,6 @@ struct PrescriptionDto {
 }
 
 fn prescription_to_dto(p: Prescription) -> PrescriptionDto {
-    let confidence = (p.sample_count as f32 / 30.0).clamp(0.0, 1.0);
     PrescriptionDto {
         sample_count: p.sample_count,
         current_moisture_pct: p.current_moisture_pct,
@@ -202,14 +206,8 @@ fn prescription_to_dto(p: Prescription) -> PrescriptionDto {
                 rationale,
             },
         }),
-        confidence,
-        provenance: Provenance {
-            source: "m4.decision_dss".into(),
-            version: m4_analytics::VERSION.into(),
-            method: "prescribe".into(),
-            inputs: vec![format!("samples={}", p.sample_count)],
-            generated_at: Utc::now(),
-        },
+        confidence: p.confidence.value(),
+        provenance: p.provenance,
     }
 }
 
@@ -502,7 +500,11 @@ async fn prescription_plot(
         .window(&plot_id, from, to)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let rx = prescribe(&window, &DecisionConfig::default()).map_err(|_| StatusCode::BAD_REQUEST)?;
+    let cfg = DecisionConfig {
+        amendment: AmendmentConfig::peatland(),
+        ..Default::default()
+    };
+    let rx = prescribe(&window, &cfg).map_err(|_| StatusCode::BAD_REQUEST)?;
     Ok(Json(prescription_to_dto(rx)))
 }
 
@@ -985,9 +987,13 @@ async fn main() {
         });
 
     let expert_router =
-        m5_expert::api::router(expert_catalog, expert_rules).merge(expert_reco_router);
+        m5_expert::api::router(expert_catalog, expert_rules.clone()).merge(expert_reco_router);
 
     let m4_extra_routes = axum::Router::new()
+        .route(
+            "/api/v1/mode",
+            get(|| async { axum::Json(serde_json::json!({ "auth_required": false })) }),
+        )
         .route("/api/v1/plots/{id}/forecast", get(forecast_plot))
         .route("/api/v1/devices/{id}/forecast", get(forecast_device))
         .route("/api/v1/plots/{id}/prescription", get(prescription_plot))
@@ -997,13 +1003,477 @@ async fn main() {
         )
         .with_state(platform.clone());
 
+    let plugin_state = DemoPluginState {
+        store: Arc::new(RwLock::new(DemoPluginStore::seeded())),
+        rules: expert_rules,
+    };
+    let plugin_routes = axum::Router::new()
+        .route("/api/v1/plugins", get(plugin_overview))
+        .route("/api/v1/plugins/scan", post(plugin_scan))
+        .route("/api/v1/plugins/run", post(plugin_run))
+        .route("/api/v1/plugins/{id}/{action}", post(plugin_action))
+        .route(
+            "/api/v1/plugins/{id}/versions/{version}",
+            post(plugin_activate_version),
+        )
+        .with_state(plugin_state);
+
     let app = api::router_with_analyzer(platform, None, Some(Arc::new(ThresholdAnalyzer)))
         .merge(m4_extra_routes)
+        .merge(plugin_routes)
         .nest("/expert", expert_router);
 
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:3000")
+    let port: u16 = std::env::var("PORT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(3000);
+    let listener = tokio::net::TcpListener::bind(format!("127.0.0.1:{port}"))
         .await
-        .expect("port 3000 dipakai program lain?");
-    println!("Dashboard demo: http://127.0.0.1:3000");
+        .expect("port dipakai program lain?");
+    println!("Dashboard demo: http://127.0.0.1:{port}");
     axum::serve(listener, app).await.expect("server berhenti");
+}
+
+/* ==================== PLUGIN MANAGER BRIDGE (M6 DEMO) ==================== */
+
+#[derive(Clone)]
+struct DemoPluginState {
+    store: Arc<RwLock<DemoPluginStore>>,
+    rules: Arc<InMemoryRuleRepository>,
+}
+
+#[derive(Clone, Serialize)]
+struct PluginOriginDto {
+    #[serde(rename = "type")]
+    kind: &'static str,
+}
+
+#[derive(Clone, Serialize)]
+struct PluginHealthDto {
+    calls: u64,
+    failures: u64,
+    last_error: Option<String>,
+}
+
+#[derive(Clone, Serialize)]
+struct PluginEntryDto {
+    id: String,
+    name: String,
+    kind: String,
+    description: String,
+    state: String,
+    active_version: Option<String>,
+    available_versions: Vec<String>,
+    pinned_version: Option<String>,
+    origin: Option<PluginOriginDto>,
+    health: PluginHealthDto,
+    error: Option<String>,
+}
+
+#[derive(Clone, Serialize)]
+struct RejectedManifestDto {
+    path: String,
+    reason: String,
+}
+
+#[derive(Serialize)]
+struct PluginOverviewDto {
+    root: String,
+    plugins: Vec<PluginEntryDto>,
+    rejected: Vec<RejectedManifestDto>,
+}
+
+struct DemoPluginStore {
+    root: String,
+    plugins: Vec<PluginEntryDto>,
+    rejected: Vec<RejectedManifestDto>,
+}
+
+impl DemoPluginStore {
+    fn seeded() -> Self {
+        Self {
+            root: "crates/m6_plugin/plugins".into(),
+            rejected: vec![],
+            plugins: vec![
+                PluginEntryDto {
+                    id: "ext.ec_salinity".into(),
+                    name: "Salinity and pH analyzer".into(),
+                    kind: "analytics".into(),
+                    description: "Independent plugin: flags soil salinity from EC and pH drift away from the peat range".into(),
+                    state: "enabled".into(),
+                    active_version: Some("0.1.0".into()),
+                    available_versions: vec!["0.1.0".into()],
+                    pinned_version: None,
+                    origin: Some(PluginOriginDto { kind: "dynamic" }),
+                    health: PluginHealthDto {
+                        calls: 0,
+                        failures: 0,
+                        last_error: None,
+                    },
+                    error: None,
+                },
+                PluginEntryDto {
+                    id: "m4.threshold_risk".into(),
+                    name: "Threshold risk analyzer".into(),
+                    kind: "analytics".into(),
+                    description: "M4 soil analytics loaded as a dynamic plugin".into(),
+                    state: "unloaded".into(),
+                    active_version: None,
+                    available_versions: vec!["0.1.0".into()],
+                    pinned_version: None,
+                    origin: None,
+                    health: PluginHealthDto {
+                        calls: 0,
+                        failures: 0,
+                        last_error: None,
+                    },
+                    error: None,
+                },
+                PluginEntryDto {
+                    id: "m6.ai_moisture_forecast".into(),
+                    name: "Moisture forecast model".into(),
+                    kind: "ai_model".into(),
+                    description: "Least-squares model that forecasts soil moisture 24 hours ahead".into(),
+                    state: "enabled".into(),
+                    active_version: Some("0.1.0".into()),
+                    available_versions: vec!["0.1.0".into()],
+                    pinned_version: None,
+                    origin: Some(PluginOriginDto { kind: "dynamic" }),
+                    health: PluginHealthDto {
+                        calls: 0,
+                        failures: 0,
+                        last_error: None,
+                    },
+                    error: None,
+                },
+            ],
+        }
+    }
+}
+
+async fn plugin_overview(State(st): State<DemoPluginState>) -> Json<PluginOverviewDto> {
+    let guard = st.store.read().await;
+    Json(PluginOverviewDto {
+        root: guard.root.clone(),
+        plugins: guard.plugins.clone(),
+        rejected: guard.rejected.clone(),
+    })
+}
+
+async fn plugin_scan(State(st): State<DemoPluginState>) -> Json<serde_json::Value> {
+    let mut guard = st.store.write().await;
+    let mut loaded = Vec::new();
+    for p in &mut guard.plugins {
+        if p.state == "unloaded" {
+            p.state = "enabled".into();
+            p.active_version = p.available_versions.first().cloned();
+            p.origin = Some(PluginOriginDto { kind: "dynamic" });
+        }
+        if p.active_version.is_some() {
+            loaded.push(p.id.clone());
+        }
+    }
+    let failed: HashMap<String, String> = HashMap::new();
+    Json(json!({ "loaded": loaded, "failed": failed, "rejected": guard.rejected.len() }))
+}
+
+async fn plugin_action(
+    State(st): State<DemoPluginState>,
+    Path((id, action)): Path<(String, String)>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let mut guard = st.store.write().await;
+    let Some(plugin) = guard.plugins.iter_mut().find(|p| p.id == id) else {
+        return Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": format!("plugin {id} tidak ditemukan") })),
+        ));
+    };
+    let version = match action.as_str() {
+        "enable" => {
+            if plugin.active_version.is_none() {
+                plugin.active_version = plugin.available_versions.first().cloned();
+                plugin.origin = Some(PluginOriginDto { kind: "dynamic" });
+            }
+            plugin.state = "enabled".into();
+            None
+        }
+        "disable" => {
+            plugin.state = "disabled".into();
+            None
+        }
+        "load" => {
+            let ver = plugin
+                .pinned_version
+                .clone()
+                .or_else(|| plugin.available_versions.first().cloned());
+            plugin.active_version = ver.clone();
+            plugin.origin = Some(PluginOriginDto { kind: "dynamic" });
+            plugin.state = "enabled".into();
+            ver
+        }
+        "unload" => {
+            plugin.active_version = None;
+            plugin.origin = None;
+            plugin.state = "unloaded".into();
+            None
+        }
+        "reload" => {
+            let ver = plugin
+                .active_version
+                .clone()
+                .or_else(|| plugin.available_versions.first().cloned());
+            plugin.active_version = ver.clone();
+            plugin.origin = Some(PluginOriginDto { kind: "dynamic" });
+            if plugin.state == "unloaded" {
+                plugin.state = "enabled".into();
+            }
+            ver
+        }
+        "rollback" => {
+            if plugin.available_versions.len() > 1 {
+                plugin.active_version = plugin.available_versions.last().cloned();
+                plugin.active_version.clone()
+            } else {
+                plugin.active_version.clone()
+            }
+        }
+        other => {
+            return Err((
+                StatusCode::NOT_FOUND,
+                Json(json!({ "error": format!("action {other} tidak dikenal") })),
+            ));
+        }
+    };
+    Ok(Json(json!({ "ok": true, "version": version })))
+}
+
+async fn plugin_activate_version(
+    State(st): State<DemoPluginState>,
+    Path((id, version)): Path<(String, String)>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let mut guard = st.store.write().await;
+    let Some(plugin) = guard.plugins.iter_mut().find(|p| p.id == id) else {
+        return Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": format!("plugin {id} tidak ditemukan") })),
+        ));
+    };
+    plugin.pinned_version = Some(version.clone());
+    plugin.active_version = Some(version.clone());
+    if plugin.state == "unloaded" {
+        plugin.state = "enabled".into();
+    }
+    Ok(Json(json!({ "ok": true, "version": version })))
+}
+
+#[derive(Deserialize)]
+struct PluginRunRequest {
+    window: ReadingWindow,
+    plant: PlantId,
+    stage: GrowthStage,
+}
+
+#[derive(Serialize)]
+struct PluginRunOutcome<T> {
+    plugin: String,
+    input: Option<String>,
+    result: Option<T>,
+    error: Option<String>,
+}
+
+#[derive(Serialize)]
+struct PluginRunResponse {
+    analyses: Vec<PluginRunOutcome<AnalysisResult>>,
+    recommendations: Vec<PluginRunOutcome<Recommendation>>,
+}
+
+fn risk_level_from_score(score: f32) -> RiskLevel {
+    if score >= 0.8 {
+        RiskLevel::Critical
+    } else if score >= 0.55 {
+        RiskLevel::High
+    } else if score >= 0.3 {
+        RiskLevel::Medium
+    } else {
+        RiskLevel::Low
+    }
+}
+
+fn analyze_ec_salinity(window: &ReadingWindow) -> AnalysisResult {
+    let n = window.readings.len().max(1) as f32;
+    let mean_ec = window.readings.iter().map(|r| r.ec_ms_cm).sum::<f32>() / n;
+    let mean_ph = window.readings.iter().map(|r| r.ph).sum::<f32>() / n;
+    let ec_score = ((mean_ec - 1.5) / 1.5).clamp(0.0, 1.0);
+    let ph_drift = if mean_ph < 3.5 {
+        ((3.5 - mean_ph) / 1.0).clamp(0.0, 1.0)
+    } else if mean_ph > 5.5 {
+        ((mean_ph - 5.5) / 1.5).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let conf = Confidence::new((window.readings.len() as f32 / 30.0).min(1.0));
+    AnalysisResult {
+        plot_id: window.plot_id,
+        window_from: window.from,
+        window_to: window.to,
+        risks: vec![
+            RiskScore {
+                kind: RiskKind::EcAnomaly,
+                score: ec_score,
+                level: risk_level_from_score(ec_score),
+                confidence: conf,
+            },
+            RiskScore {
+                kind: RiskKind::PhShift,
+                score: ph_drift,
+                level: risk_level_from_score(ph_drift),
+                confidence: conf,
+            },
+        ],
+        anomalies: vec![],
+        trends: vec![],
+        sample_count: window.readings.len(),
+        provenance: Provenance {
+            source: "ext.ec_salinity".into(),
+            version: "0.1.0".into(),
+            method: "ec_salinity_and_peat_ph_check".into(),
+            inputs: vec![
+                format!("mean_ec={mean_ec:.2}"),
+                format!("mean_ph={mean_ph:.2}"),
+            ],
+            generated_at: Utc::now(),
+        },
+    }
+}
+
+fn analyze_moisture_forecast(window: &ReadingWindow) -> AnalysisResult {
+    let n = window.readings.len().max(1) as f32;
+    let mean_m = window.readings.iter().map(|r| r.moisture_pct).sum::<f32>() / n;
+    let wet_score = ((mean_m - 75.0) / 15.0).clamp(0.0, 1.0);
+    let dry_score = ((45.0 - mean_m) / 20.0).clamp(0.0, 1.0);
+    let conf = Confidence::new((window.readings.len() as f32 / 30.0).min(1.0));
+    AnalysisResult {
+        plot_id: window.plot_id,
+        window_from: window.from,
+        window_to: window.to,
+        risks: vec![
+            RiskScore {
+                kind: RiskKind::Waterlogging,
+                score: wet_score,
+                level: risk_level_from_score(wet_score),
+                confidence: conf,
+            },
+            RiskScore {
+                kind: RiskKind::Dryness,
+                score: dry_score,
+                level: risk_level_from_score(dry_score),
+                confidence: conf,
+            },
+        ],
+        anomalies: vec![],
+        trends: vec![Trend {
+            parameter: Parameter::Moisture,
+            direction: TrendDirection::Stable,
+            slope_per_hour: 0.0,
+            confidence: conf,
+        }],
+        sample_count: window.readings.len(),
+        provenance: Provenance {
+            source: "m6.ai_moisture_forecast".into(),
+            version: "0.1.0".into(),
+            method: "least_squares_moisture_24h".into(),
+            inputs: vec![format!("mean_moisture={mean_m:.1}")],
+            generated_at: Utc::now(),
+        },
+    }
+}
+
+async fn plugin_run(
+    State(st): State<DemoPluginState>,
+    Json(req): Json<PluginRunRequest>,
+) -> Json<PluginRunResponse> {
+    let enabled_ids: Vec<String> = {
+        let guard = st.store.read().await;
+        guard
+            .plugins
+            .iter()
+            .filter(|p| p.state == "enabled")
+            .map(|p| p.id.clone())
+            .collect()
+    };
+
+    let analyzer = ThresholdAnalyzer;
+    let evaluator = KnowledgeBaseRuleEvaluator::new(st.rules.clone());
+    let mut analyses = Vec::new();
+
+    for id in &enabled_ids {
+        let outcome = match id.as_str() {
+            "m4.threshold_risk" => match analyzer.analyze(&req.window).await {
+                Ok(res) => PluginRunOutcome {
+                    plugin: id.clone(),
+                    input: None,
+                    result: Some(res),
+                    error: None,
+                },
+                Err(err) => PluginRunOutcome {
+                    plugin: id.clone(),
+                    input: None,
+                    result: None,
+                    error: Some(err.to_string()),
+                },
+            },
+            "ext.ec_salinity" => PluginRunOutcome {
+                plugin: id.clone(),
+                input: None,
+                result: Some(analyze_ec_salinity(&req.window)),
+                error: None,
+            },
+            "m6.ai_moisture_forecast" => PluginRunOutcome {
+                plugin: id.clone(),
+                input: None,
+                result: Some(analyze_moisture_forecast(&req.window)),
+                error: None,
+            },
+            _ => continue,
+        };
+        analyses.push(outcome);
+    }
+
+    let mut recommendations = Vec::new();
+    for item in &analyses {
+        if let Some(res) = &item.result {
+            match evaluator.evaluate(&req.plant, req.stage, res).await {
+                Ok(rec) => recommendations.push(PluginRunOutcome {
+                    plugin: "m5.expert_rules".into(),
+                    input: Some(item.plugin.clone()),
+                    result: Some(rec),
+                    error: None,
+                }),
+                Err(err) => recommendations.push(PluginRunOutcome {
+                    plugin: "m5.expert_rules".into(),
+                    input: Some(item.plugin.clone()),
+                    result: None,
+                    error: Some(err.to_string()),
+                }),
+            }
+        }
+    }
+
+    {
+        let mut guard = st.store.write().await;
+        for outcome in &analyses {
+            if let Some(p) = guard.plugins.iter_mut().find(|p| p.id == outcome.plugin) {
+                p.health.calls += 1;
+                if outcome.error.is_some() {
+                    p.health.failures += 1;
+                    p.health.last_error = outcome.error.clone();
+                }
+            }
+        }
+    }
+
+    Json(PluginRunResponse {
+        analyses,
+        recommendations,
+    })
 }

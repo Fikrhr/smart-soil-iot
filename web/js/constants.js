@@ -34,6 +34,31 @@ export const PARAM = Object.freeze({
 
 export const PARAM_KEYS = Object.freeze(Object.keys(PARAM));
 
+export const M4_PARAM_ORDER = Object.freeze(["moisture", "ph", "ec", "temperature", "npk"]);
+
+export const M4_PARAM = Object.freeze({
+  moisture: Object.freeze({
+    label: "Kelembapan", unit: "%", slopeUnit: "%/jam", dec: 1, field: "moisture_pct",
+    min: 20, max: 100, warnLow: 45, warnHigh: 75, badLow: 25, badHigh: 85,
+  }),
+  ph: Object.freeze({
+    label: "pH Tanah", unit: "", slopeUnit: "pH/jam", dec: 2, field: "ph",
+    min: 2.5, max: 7.0, warnLow: 3.5, warnHigh: 5.5, badLow: 3.0, badHigh: 6.5,
+  }),
+  ec: Object.freeze({
+    label: "EC Tanah", unit: "mS/cm", slopeUnit: "mS/cm/jam", dec: 2, field: "ec_ms_cm",
+    min: 0.0, max: 3.5, warnLow: null, warnHigh: 1.5, badLow: null, badHigh: 3.0,
+  }),
+  temperature: Object.freeze({
+    label: "Suhu Tanah", unit: "\u00b0C", slopeUnit: "\u00b0C/jam", dec: 1, field: "temperature_c",
+    min: 18, max: 40, warnLow: null, warnHigh: 32, badLow: null, badHigh: 36,
+  }),
+  npk: Object.freeze({
+    label: "NPK Tanah", unit: "%", slopeUnit: "%/jam", dec: 1, field: "npk_pct",
+    min: 0, max: 100, warnLow: 33.3, warnHigh: 66.6, badLow: 15, badHigh: 85,
+  }),
+});
+
 export const MAX_RANGE_DAYS = 366;
 export const MAX_RANGE_MS = MAX_RANGE_DAYS * 24 * 3600 * 1000;
 export const DEFAULT_RANGE_HOURS = 24;
@@ -51,6 +76,13 @@ export const RANGE_PRESETS = Object.freeze([
   Object.freeze({ key: "90d", label: "90 Hari", hours: 90 * 24 }),
   Object.freeze({ key: "1y", label: "1 Tahun", hours: 365 * 24 }),
   Object.freeze({ key: "custom", label: "Kustom", hours: null }),
+]);
+
+export const ALERT_PRESETS = Object.freeze([
+  Object.freeze({ key: "24h", label: "24J", hours: 24 }),
+  Object.freeze({ key: "7d", label: "7H", hours: 7 * 24 }),
+  Object.freeze({ key: "30d", label: "30H", hours: 30 * 24 }),
+  Object.freeze({ key: "1y", label: "1T", hours: 365 * 24 }),
 ]);
 
 export const TAB_GROUPS = Object.freeze([
@@ -85,57 +117,63 @@ export const TABS = Object.freeze([
     key: "ringkasan",
     group: "monitor",
     label: "Ringkasan",
-    icon: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
+    icon: "LayoutDashboard",
   }),
   Object.freeze({
     key: "detail",
     group: "monitor",
     label: "Detail Perangkat",
-    icon: "M12 3a9 9 0 1 0 9 9M12 8v5l3 2M21 3v6h-6",
+    icon: "Cpu",
   }),
   Object.freeze({
     key: "banding",
     group: "monitor",
     label: "Perbandingan",
-    icon: "M4 20V10M10 20V4M16 20v-6M22 20H2",
+    icon: "BarChart3",
   }),
   Object.freeze({
     key: "status",
     group: "monitor",
     label: "Status Sensor",
-    icon: "M3 12h4l3-8 4 16 3-8h4",
+    icon: "Activity",
   }),
   Object.freeze({
     key: "analisis",
     group: "analytics",
     label: "Analisis & Rekomendasi",
-    icon: "M3 3v18h18M7 15l4-4 3 3 5-6",
+    icon: "TrendingUp",
   }),
   Object.freeze({
     key: "pakar",
     group: "analytics",
     label: "Sistem Pakar",
-    icon: "M12 21v-8M12 13c0-4 3-6 7-6 0 4-3 7-7 7zM12 15c0-3-2-5-6-5 0 3 2 5 6 5z",
+    icon: "Sprout",
   }),
   Object.freeze({
     key: "peringatan",
     group: "analytics",
     label: "Peringatan",
-    icon: "M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0",
+    icon: "Bell",
+  }),
+  Object.freeze({
+    key: "plugins",
+    group: "manage",
+    label: "Plugin Manager",
+    icon: "Blocks",
   }),
   Object.freeze({
     key: "perangkat_m2",
     group: "manage",
-    label: "Kontrol Perangkat",
+    label: "Kontrol & Perangkat",
     roles: Object.freeze(["Admin", "Operator"]),
-    icon: "M12 6V4m0 16v-2m8-6h2M2 12h2m13.66 5.66l1.41 1.41M4.93 4.93l1.41 1.41m11.32 0l1.41-1.41M4.93 19.07l1.41-1.41M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
+    icon: "SlidersHorizontal",
   }),
   Object.freeze({
     key: "pengguna_m2",
     group: "manage",
     label: "Pengguna & Peran",
     roles: Object.freeze(["Admin"]),
-    icon: "M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 7a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM23 21v-2a4 4 0 0 0-3-3.87",
+    icon: "Users",
   }),
 ]);
 

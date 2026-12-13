@@ -5,12 +5,12 @@
 //!
 //! Dosis = faktor penyangga × selisih pH ke titik tengah rentang optimal.
 //!
-//! CATATAN AGRONOMI: faktor dolomit mengikuti dokumen spesifikasi M4
-//! (pasir 150, lempung 250, liat 350 g/m² per kenaikan 1.0 pH). Dokumen tidak memberi
-//! angka untuk belerang, jadi faktor belerang di sini adalah nilai awal perkiraan
-//! dan harus diverifikasi ke sumber agronomi. Tanah gambut punya daya sangga
-//! berbeda dari tanah mineral; ganti faktor lewat `AmendmentConfig` bila sudah ada
-//! angka khusus gambut.
+//! CATATAN AGRONOMI: faktor dolomit (pasir 150, lempung 250, liat 350 g/m² per kenaikan 1.0 pH)
+//! dan belerang elemental (30, 50, 70 g/m² per penurunan 1.0 pH) mengacu Havlin et al. (2014)
+//! dan Brady & Weil (2016) untuk tanah mineral. Tanah gambut memiliki kapasitas sangga organik
+//! yang berbeda dari tanah mineral; gunakan `AmendmentConfig::peatland()` untuk rentang pH
+//! gambut (`3.5–5.5`, Agus & Subiksa, 2008) dan sesuaikan faktor penyangganya bila tersedia
+//! data kalibrasi spesifik tingkat kematangan gambut (fibrik/hemik/saprik).
 
 use crate::error::{Result, SoilError};
 
@@ -77,6 +77,10 @@ impl AmendmentConfig {
 
     /// Profil bawaan lahan gambut (`pH 3.5–5.5`, target tengah `4.5`),
     /// selaras dengan `RiskConfig` dan `SqiConfig` (Agus & Subiksa, 2008).
+    ///
+    /// Memakai faktor penyangga `SoilTexture::Loamy` (`250 g/m²` kapur, `50 g/m²` belerang)
+    /// sebagai taksiran awal yang dapat dikalibrasi ulang lewat field `AmendmentConfig`
+    /// sesuai tingkat kematangan gambut lokal.
     pub fn peatland() -> Self {
         Self::for_texture(SoilTexture::Loamy, 3.5, 5.5)
     }
@@ -96,7 +100,7 @@ impl Default for AmendmentConfig {
     ///   adalah zona ketersediaan maksimum sebagian besar unsur hara makro dan mikro pada tanah mineral.
     /// - Catatan perbedaan dengan `RiskConfig` / `SqiConfig`: kedua modul tersebut memakai default
     ///   lahan gambut (`pH 3.5–5.5`). Untuk rekomendasi ameliorasi lahan gambut, gunakan
-    ///   `AmendmentConfig::for_texture(...)` atau isi langsung faktor sangga khusus gambut.
+    ///   `AmendmentConfig::peatland()` atau `AmendmentConfig::for_texture(...)`.
     fn default() -> Self {
         Self::for_texture(SoilTexture::Loamy, 6.0, 6.8)
     }

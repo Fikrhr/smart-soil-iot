@@ -11,7 +11,7 @@ use soil_contracts::{Confidence, Parameter, ReadingWindow, RiskKind, RiskScore, 
 
 use crate::analytics::anomaly::{self, RiskConfig, RiskInputs};
 use crate::analytics::sqi::{self, SoilQualityIndex, SqiConfig};
-use crate::analytics::{quality_weighted_confidence, statistics, trends};
+use crate::analytics::{ordered_finite_series, quality_weighted_confidence, statistics, trends};
 use crate::error::{Result, SoilError};
 
 /// Horizon prakiraan bawaan (dalam jam): +3j, +6j, +12j, dan +24j ke depan.
@@ -270,19 +270,6 @@ fn validate_horizons(horizons_hours: &[f32]) -> Result<()> {
         ));
     }
     Ok(())
-}
-
-/// Mengambil deret waktu satu parameter yang bernilai finite dan terurut kronologis.
-///
-/// Menggunakan `sort_by_key` (*stable sort*) pada `Vec` lokal agar ringkas tanpa `BTreeMap`.
-fn ordered_finite_series(window: &ReadingWindow, p: Parameter) -> Vec<(DateTime<Utc>, f32)> {
-    let mut series: Vec<(DateTime<Utc>, f32)> = window
-        .series(p)
-        .into_iter()
-        .filter(|(_, v)| v.is_finite())
-        .collect();
-    series.sort_by_key(|&(ts, _)| ts);
-    series
 }
 
 fn recent_slice(series: &[(DateTime<Utc>, f32)], lookback_hours: f32) -> &[(DateTime<Utc>, f32)] {
