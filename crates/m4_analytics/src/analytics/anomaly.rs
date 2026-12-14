@@ -313,6 +313,15 @@ pub fn detect_anomalies(window: &ReadingWindow) -> Vec<Anomaly> {
 
 // ---------- skor risiko ----------
 
+/// Kadar air jenuh gambut terendah (Sajarwan dkk., 2021).
+const WET_START_PCT: f32 = 79.9;
+/// Kadar air jenuh gambut tertinggi (Sajarwan dkk., 2021).
+const WET_FULL_PCT: f32 = 87.9;
+/// Ambang risiko kebakaran rendah (Kartiwa dkk., 2026).
+const DRY_START_PCT: f32 = 37.4;
+/// Ambang risiko kebakaran tinggi (Kartiwa dkk., 2026).
+const DRY_FULL_PCT: f32 = 32.2;
+
 /// Rata-rata parameter pada jendela data, masukan untuk skor risiko.
 /// `mean_ph` dan `mean_ec` bernilai `None` bila parameternya tidak tersedia.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -338,24 +347,19 @@ pub struct RiskConfig {
 }
 
 impl Default for RiskConfig {
-    /// Ambang risiko bawaan untuk baseline lahan gambut tropis.
+    /// Ambang risiko bawaan untuk lahan gambut tropis.
     ///
-    /// Referensi:
-    /// - `ph_ideal_min: 3.5`, `ph_ideal_max: 5.5`: Agus & Subiksa (2008), *Lahan Gambut*
-    ///   (Balittanah & ICRAF, hal. 15 & 18) — pH alami gambut Indonesia `3–5` dan pengapuran
-    ///   cukup sampai `pH 5`; rentang operasional `3.5–5.5` mencegah pengapuran berlebih.
-    /// - `ph_scale: 1.0`: deviasi 1.0 unit pH = perubahan 10x konsentrasi H⁺ pada skala
-    ///   logaritmik (Khaleel & Anderson, 2025, Iowa State University Pressbooks).
-    /// - `ec_ideal_max: 1.0`, `ec_scale: 2.0`: Behera et al. (2022), *Frontiers in Plant
-    ///   Science* (hal. 1, ambang salinitas sayuran `1–2.5 dS/m`) & Ayers & Westcot (1985),
-    ///   FAO-29 Tabel 1 (`> 3.0 dS/m` pembatasan salinitas berat, skor risiko `1.0`).
+    /// - pH 3.0-5.0: Manalu dkk. (2024), E3S Web of Conferences 519 (pH gambut 3-5).
+    /// - EC 1.0 mS/cm: Behera dkk. (2021), Frontiers in Plant Science (sayuran peka, 1-2.5 dS/m).
+    /// - Skor EC penuh di 4.0 mS/cm (1.0 + 3.0): El-Ramady dkk. (2024), tanah salin ECe > 4 dS/m.
+    /// - `ph_scale` 1.0 ketetapan tim.
     fn default() -> Self {
         Self {
-            ph_ideal_min: 3.5,
-            ph_ideal_max: 5.5,
+            ph_ideal_min: 3.0,
+            ph_ideal_max: 5.0,
             ph_scale: 1.0,
             ec_ideal_max: 1.0,
-            ec_scale: 2.0,
+            ec_scale: 3.0,
         }
     }
 }
@@ -394,27 +398,24 @@ fn make_score(kind: RiskKind, raw: f32, confidence: Confidence) -> RiskScore {
 /// Skor risiko lengkap: Waterlogging, Dryness, serta PhShift dan EcAnomaly
 /// (dua terakhir hanya dihitung bila rata-ratanya tersedia).
 ///
-/// Referensi rumus normalisasi kelembapan:
-/// - Bentuk fungsi skor linear 0–1 diadaptasi dari Comakli & Turgut (2021), *Soil & Water
-///   Research* 16(4), hal. 5 & 7 (Tabel 6), dengan arah dibalik (`1.0` = risiko tertinggi).
-/// - Rentang aman operasional `45%–75%` VWC ditetapkan tim dengan margin aman di antara batas
-///   kering bahaya gambut `32.2–37.4%` VWC (Kartiwa et al., 2026, *Fire* 9(1):24, hal. 13) dan
-///   titik jenuh pori gambut `84.67–86.98%` (Sajarwan et al., 2021, *J. Tropical Soils*, hal. 1),
-///   serta untuk menghindari sifat mengering tak balik gambut (Agus & Subiksa, 2008, hal. 12).
-/// - `wet = (mean_moisture - 75.0) / 20.0`: meningkat linear dari `0.0` (75%) hingga `1.0` (95%).
-/// - `dry = -(mean_moisture - 45.0) / 25.0`: meningkat linear dari `0.0` (45%) hingga `1.0` (20%).
+/// Rumus skor kelembapan (% volume), dipotong ke 0..1 oleh `make_score`. Bentuk skor linear
+/// diadaptasi dari Comakli & Turgut (2021), Soil & Water Research 16(4), Tabel 6.
+/// - `dry`: 0.0 pada 37.4% dan 1.0 pada 32.2% (Kartiwa dkk., 2026, Fire 9(1):24,
+///   ambang risiko kebakaran gambut rendah dan tinggi).
+/// - `wet`: 0.0 pada 79.9% dan 1.0 pada 87.9% (rentang kadar air jenuh gambut Sebangau,
+///   Sajarwan dkk., 2021, J. Trop. Soils 26(1)).
 ///
-/// Catatan gaya fungsional (`.chain(ph_risk).chain(ec_risk)`):
-/// Di Rust, `Option<T>` mengimplementasikan `IntoIterator` (0 elemen jika `None`, 1 elemen
-/// jika `Some`). Dua pemanggilan `.chain(...)` menggabungkan risiko pH dan EC yang bersifat
-/// opsional ke array `[Waterlogging, Dryness]` secara murni tanpa mutasi `Vec::push`.
+/// Pemakaian angka tersebut sebagai batas skor adalah tafsiran tim dan perlu dikalibrasi.
+///
+/// Gaya fungsional: `flatten` membuang risiko yang `None`, lalu satu `chain` menyambung
+/// risiko pH dan EC ke array `[Waterlogging, Dryness]` tanpa `Vec::push`.
 pub fn evaluate_risks_with(
     inputs: &RiskInputs,
     confidence: Confidence,
     cfg: &RiskConfig,
 ) -> Vec<RiskScore> {
-    let wet = (inputs.mean_moisture - 75.0) / 20.0;
-    let dry = -(inputs.mean_moisture - 45.0) / 25.0;
+    let wet = (inputs.mean_moisture - WET_START_PCT) / (WET_FULL_PCT - WET_START_PCT);
+    let dry = (DRY_START_PCT - inputs.mean_moisture) / (DRY_START_PCT - DRY_FULL_PCT);
     let ph_risk = inputs.mean_ph.map(|ph| {
         let deviation = (cfg.ph_ideal_min - ph).max(ph - cfg.ph_ideal_max).max(0.0);
         make_score(RiskKind::PhShift, deviation / cfg.ph_scale, confidence)
@@ -428,8 +429,7 @@ pub fn evaluate_risks_with(
         make_score(RiskKind::Dryness, dry, confidence),
     ]
     .into_iter()
-    .chain(ph_risk)
-    .chain(ec_risk)
+    .chain([ph_risk, ec_risk].into_iter().flatten())
     .collect()
 }
 

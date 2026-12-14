@@ -36,7 +36,7 @@ Sesuai spesifikasi `pbl-fp-2026` dan `docs/architecture.md`, `m4_analytics` beri
 | `Prescription` | `m4_analytics::decision` | Keluaran `decision::prescribe(&window, &DecisionConfig)` berisi `Option<IrrigationRecommendation>` (volume `L/m²` & durasi menit), `Option<AmendmentAction>` (dosis kapur/belerang `g/m²`), serta `confidence` & `provenance` deterministik. Perlu disepakati apakah diekspos ke `soil_contracts` bila **Orchestrator** / **Modul 5** ingin mengonsumsinya langsung. |
 | `SoilForecastReport` | `m4_analytics::analytics::forecast` | Keluaran `forecast_soil` / `forecast_soil_with` berisi prakiraan per horizon (`+3j/+6j/+12j/+24j`) dan `threshold_etas` (perkiraan jam menuju ambang kering/genangan). Perlu sinkronisasi skema serialisasi bila **Modul 3** menampilkan kartu prakiraan multi-horizon di dashboard. |
 
-> **Catatan Konfigurasi Tanah:** `RiskConfig`, `SqiConfig`, dan `ForecastConfig` menggunakan baseline **lahan gambut** (`pH 3.5–5.5`, kelembapan ideal `45–75%`), sedangkan `AmendmentConfig::default()` mempertahankan contoh **tanah mineral lempung** (`pH 6.0–6.8`). Untuk profil ameliorasi lahan gambut yang selaras, gunakan `AmendmentConfig::peatland()` (`pH 3.5–5.5`) atau `AmendmentConfig::for_texture(...)`.
+> **Catatan Konfigurasi Tanah:** `RiskConfig` memakai rentang pH wajar `3.0–5.0`, sedangkan `SqiConfig` dan `ForecastConfig` masih memakai baseline lama (`pH 3.5–5.5`, kelembapan `45–75%` / ambang `45%` dan `85%`), sedangkan `AmendmentConfig::default()` mempertahankan contoh **tanah mineral lempung** (`pH 6.0–6.8`). Untuk profil ameliorasi lahan gambut yang selaras, gunakan `AmendmentConfig::peatland()` (masih `pH 3.5–5.5`) atau `AmendmentConfig::for_texture(...)`.
 
 ---
 
@@ -62,8 +62,8 @@ dibuka ulang sebelum dikutip.
 **Batas parameter**
 
 - **Manalu, Sabrina & Sari (2024).** *E3S Web of Conferences* 519. pH gambut cenderung 3 sampai 5 (terukur 4,42 sampai 4,68 di Humbang Hasundutan). Dasar rentang pH wajar untuk skor `PhShift`. Dukungan: sedang, karena membahas pH alami, bukan batas risiko. https://www.e3s-conferences.org/articles/e3sconf/pdf/2024/49/e3sconf_talenta2024_03009.pdf
-- **Kartiwa dkk. (2026).** *Fire* 9(1):24. Ambang risiko kebakaran 0,374 m3/m3 (rendah) dan 0,322 m3/m3 (tinggi), kadar air volume, dari satu lokasi di Sumatera Selatan. Pembanding batas kering untuk skor `Dryness`. Dukungan: sedang, karena konteksnya kebakaran, bukan kebutuhan tanaman. https://www.mdpi.com/2571-6255/9/1/24
-- **Sajarwan, Jaya & Banuwa (2021).** *Journal of Tropical Soils* 26(1). Kadar air jenuh gambut Sebangau sekitar 80 sampai 88%. Alasan ambang genangan 85% (hampir jenuh). Dukungan: sedang, karena tidak membahas genangan secara langsung. https://journal.unila.ac.id/index.php/tropicalsoil/article/download/406/pdf
+- **Kartiwa dkk. (2026).** *Fire* 9(1):24. Ambang risiko kebakaran 0,374 m3/m3 (rendah) dan 0,322 m3/m3 (tinggi), kadar air volume, dari satu lokasi di Sumatera Selatan. Batas skor `Dryness`: 37,4% (skor 0) sampai 32,2% (skor 1). Dukungan: sedang, karena konteksnya kebakaran, bukan kebutuhan tanaman. https://www.mdpi.com/2571-6255/9/1/24
+- **Sajarwan, Jaya & Banuwa (2021).** *Journal of Tropical Soils* 26(1). Kadar air jenuh gambut Sebangau sekitar 80 sampai 88%. Alasan ambang genangan 85% (hampir jenuh) dan batas skor genangan 79,9% sampai 87,9%. Dukungan: sedang, karena tidak membahas genangan secara langsung. https://journal.unila.ac.id/index.php/tropicalsoil/article/download/406/pdf
 - **El-Ramady dkk. (2024).** *Soil Systems* 8(1):11. Jagung turun cepat di sekitar 2 dS/m (= 2 mS/cm). Acuan ambang salinitas 2,0. Dukungan: lemah, karena bukan khusus gambut. https://www.mdpi.com/2571-8789/8/1/11
 - **Behera dkk.** *Frontiers in Plant Science* (tahun terbit dicek di halaman artikel). Banyak sayuran peka garam mulai sekitar 1 sampai 2,5 dS/m. Acuan EC 1,0 sebagai awal skor `EcAnomaly`. Dukungan: lemah, karena untuk sayuran secara umum. https://www.frontiersin.org/journals/plant-science/articles/10.3389/fpls.2021.787292/xml
 - **Comakli, E. & Turgut, B. (2021).** *Soil & Water Research* 16(4). Fungsi skor linear 0 sampai 1 (Tabel 6). Dasar bentuk rumus skor risiko, arahnya dibalik (1 = paling berisiko). Dukungan: sedang. https://swr.agriculturejournals.cz/pdfs/swr/2021/04/05.pdf
@@ -76,7 +76,7 @@ dibuka ulang sebelum dikutip.
 - **Label risiko 0,30 / 0,60 / 0,85.** Skor angka dikelompokkan menjadi tingkat risiko. Krisper (2021), arXiv 2103.05440 (pracetak). https://arxiv.org/pdf/2103.05440
 
 **Ditetapkan tim (belum ada sumber untuk angka persisnya):** durasi genangan 30 menit, perubahan pH 0,8 dalam
-60 menit, garam tinggi harus terbaca 2 bacaan berturut-turut, titik mulai skor genangan 75%, dan label risiko
+60 menit, garam tinggi harus terbaca 2 bacaan berturut-turut, skala skor pH 1,0, dan label risiko
 Low / Medium / High / Critical (batas 0,30 / 0,60 / 0,85). Satuan kelembapan sensor (persen volume atau skala
 kering-basah) perlu dikonfirmasi ke M1 sebelum dibandingkan dengan jurnal.
 
