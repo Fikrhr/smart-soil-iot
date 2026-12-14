@@ -10,8 +10,8 @@ mod tests;
 use crate::anomaly::{
     check_anomaly, check_interval, should_trigger_buzzer, validate_and_transform,
 };
-use crate::contracts::{parse_m1_snapshot_json, M3IngestEnvelope, RawReading};
-use crate::device::Registry;
+use crate::contracts::{parse_m1_snapshot_json, M3IngestEnvelope, PlotMeta, RawReading};
+use crate::device::{Device, Registry};
 use crate::retry::{enqueue_after_retry_exhausted, take_reconnect_batch, BufferedItem};
 use crate::user::{Kepemilikan, User};
 use serde::{Deserialize, Serialize};
@@ -76,128 +76,129 @@ pub fn process_m1_snapshot_pure(
     }
 }
 
-/// Jantung pipa pemrosesan murni Modul 2 (mendukung HTTP & MQTT).
-pub fn process_sensor_event_with_protocol_pure(
+/// Langkah 1 (Fungsi Murni): Menyimpan data ke Offline Buffer secara imutabel jika jaringan mati.
+pub fn tangani_jaringan_offline(
     snapshot: &GatewaySnapshot,
-    raw: RawReading,
+    raw: &RawReading,
     protocol: &str,
 ) -> (GatewaySnapshot, PipelineOutcome) {
-    // 1. Cek jika jaringan sedang Offline -> retry habis -> simpan ke Offline Buffer (Immutable)
-    if !snapshot.network_online {
-        let next_buffer =
-            enqueue_after_retry_exhausted(&snapshot.offline_buffer, raw.clone(), protocol, 3, 500);
-        let count = next_buffer.len();
-        let next_snapshot = GatewaySnapshot {
-            offline_buffer: next_buffer,
-            ..snapshot.clone()
-        };
-        return (
-            next_snapshot,
-            PipelineOutcome::BufferedOffline {
-                buffered_count: count,
-                message: format!(
-                    "[{protocol}] Jaringan OFFLINE: Retry 3x (500ms, 1000ms, 2000ms) gagal -> Event '{}' dari '{}' disimpan ke Offline Buffer (Total antrean: {count})",
-                    raw.event_id, raw.device_id
-                ),
-            },
-        );
-    }
-
-    // 2. Cek duplikasi event_id (Idempotency)
-    if snapshot.processed_events.contains(&raw.event_id) {
-        return (
-            snapshot.clone(),
-            PipelineOutcome::Rejected {
-                code: 409,
-                reason: format!("Event '{}' sudah pernah diproses sebelumnya", raw.event_id),
-            },
-        );
-    }
-
-    // 3. Cek apakah perangkat terdaftar di Registry (Device Identification)
-    let device = match snapshot.registry.cari(&raw.device_id) {
-        Some(d) => d,
-        None => {
-            return (
-                snapshot.clone(),
-                PipelineOutcome::Rejected {
-                    code: 401,
-                    reason: format!(
-                        "Perangkat '{}' tidak terdaftar di Registry Modul 2",
-                        raw.device_id
-                    ),
-                },
-            );
-        }
+    let next_buffer =
+        enqueue_after_retry_exhausted(&snapshot.offline_buffer, raw.clone(), protocol, 3, 500);
+    let buffered_count = next_buffer.len();
+    let next_snapshot = GatewaySnapshot {
+        offline_buffer: next_buffer,
+        ..snapshot.clone()
     };
+    let message = format!(
+        "[{protocol}] Jaringan OFFLINE: Retry 3x (500ms, 1000ms, 2000ms) gagal -> Event '{}' dari '{}' disimpan ke Offline Buffer (Total antrean: {buffered_count})",
+        raw.event_id, raw.device_id
+    );
+    (
+        next_snapshot,
+        PipelineOutcome::BufferedOffline {
+            buffered_count,
+            message,
+        },
+    )
+}
 
-    // 4. Cek pemetaan pemilik & PlotMeta untuk kontrak Modul 3
-    let (owner, plot_meta) = match (
-        snapshot.kepemilikan.pemilik(&raw.device_id),
-        snapshot.kepemilikan.plot_of(&raw.device_id),
-    ) {
-        (Some(o), Some(p)) => (o.clone(), p.clone()),
-        _ => {
-            return (
-                snapshot.clone(),
-                PipelineOutcome::Rejected {
-                    code: 403,
-                    reason: format!(
-                        "Perangkat '{}' belum dipetakan ke pemilik atau PlotMeta",
-                        raw.device_id
-                    ),
-                },
-            );
-        }
-    };
+/// Langkah 2 (Fungsi Murni): Memastikan event_id belum pernah diproses sebelumnya (Idempotency).
+#[allow(clippy::result_large_err)]
+pub fn validasi_duplikasi_event(
+    processed_events: &HashSet<String>,
+    event_id: &str,
+) -> Result<(), PipelineOutcome> {
+    if processed_events.contains(event_id) {
+        return Err(PipelineOutcome::Rejected {
+            code: 409,
+            reason: format!("Event '{event_id}' sudah pernah diproses sebelumnya"),
+        });
+    }
+    Ok(())
+}
 
-    // 5. Cek Interval Sampling (Sampling Interval Control)
-    if let Some(&last_ts) = snapshot
-        .last_sampling_time
-        .get(&raw.device_id)
-        .filter(|&&last_ts| {
-            !check_interval(raw.timestamp_sec, last_ts, device.sampling_interval_sec)
+/// Langkah 3 (Fungsi Murni): Memastikan perangkat terdaftar di Registry Modul 2.
+#[allow(clippy::result_large_err)]
+pub fn validasi_perangkat_terdaftar<'a>(
+    registry: &'a Registry,
+    device_id: &str,
+) -> Result<&'a Device, PipelineOutcome> {
+    registry
+        .cari(device_id)
+        .ok_or_else(|| PipelineOutcome::Rejected {
+            code: 401,
+            reason: format!("Perangkat '{device_id}' tidak terdaftar di Registry Modul 2"),
         })
-    {
-        let selisih = raw.timestamp_sec.saturating_sub(last_ts);
-        return (
-            snapshot.clone(),
-            PipelineOutcome::Rejected {
-                code: 429,
-                reason: format!(
-                    "Sampling terlalu cepat ({selisih}s < interval {}s). Menghemat baterai 18650 & kuota SIM7000E.",
-                    device.sampling_interval_sec
-                ),
-            },
-        );
+}
+
+/// Langkah 4 (Fungsi Murni): Memastikan perangkat sudah dipetakan ke pemilik dan PlotMeta Modul 3.
+#[allow(clippy::result_large_err)]
+pub fn validasi_pemetaan_kepemilikan(
+    kepemilikan: &Kepemilikan,
+    device_id: &str,
+) -> Result<(String, PlotMeta), PipelineOutcome> {
+    match (
+        kepemilikan.pemilik(device_id),
+        kepemilikan.plot_of(device_id),
+    ) {
+        (Some(owner), Some(plot_meta)) => Ok((owner.clone(), plot_meta.clone())),
+        _ => Err(PipelineOutcome::Rejected {
+            code: 403,
+            reason: format!("Perangkat '{device_id}' belum dipetakan ke pemilik atau PlotMeta"),
+        }),
     }
+}
 
-    // 6. Validasi & Transformasi Fungsional (RawReading -> SoilReading) + Deteksi Anomali Edge
-    let soil_reading = match validate_and_transform(&raw, &plot_meta) {
-        Ok(r) => r,
-        Err(err_msg) => {
-            return (
-                snapshot.clone(),
-                PipelineOutcome::Rejected {
-                    code: 400,
-                    reason: err_msg,
-                },
-            );
-        }
+/// Langkah 5 (Fungsi Murni): Memeriksa apakah pengiriman data mematuhi interval sampling perangkat.
+#[allow(clippy::result_large_err)]
+pub fn validasi_interval_sampling(
+    last_sampling_time: &HashMap<String, u64>,
+    device_id: &str,
+    current_timestamp_sec: u64,
+    sampling_interval_sec: u64,
+) -> Result<(), PipelineOutcome> {
+    let Some(&last_ts) = last_sampling_time.get(device_id) else {
+        return Ok(());
     };
+    if check_interval(current_timestamp_sec, last_ts, sampling_interval_sec) {
+        return Ok(());
+    }
+    let selisih = current_timestamp_sec.saturating_sub(last_ts);
+    Err(PipelineOutcome::Rejected {
+        code: 429,
+        reason: format!(
+            "Sampling terlalu cepat ({selisih}s < interval {sampling_interval_sec}s). Menghemat baterai 18650 & kuota SIM7000E."
+        ),
+    })
+}
 
-    let anomalies = check_anomaly(&raw);
-    let buzzer_alarm_active = should_trigger_buzzer(soil_reading.quality);
+/// Langkah 6 (Fungsi Murni): Validasi rentang fisik, transformasi SoilReading, dan deteksi anomali edge.
+#[allow(clippy::result_large_err)]
+pub fn bangun_envelope_m3(
+    raw: &RawReading,
+    plot_meta: PlotMeta,
+    owner_username: String,
+) -> Result<M3IngestEnvelope, PipelineOutcome> {
+    let reading = validate_and_transform(raw, &plot_meta)
+        .map_err(|reason| PipelineOutcome::Rejected { code: 400, reason })?;
+    let anomalies = check_anomaly(raw);
+    let buzzer_alarm_active = should_trigger_buzzer(reading.quality);
 
-    let envelope = M3IngestEnvelope {
-        reading: soil_reading,
+    Ok(M3IngestEnvelope {
+        reading,
         plot_meta,
-        owner_username: owner,
+        owner_username,
         anomalies,
         buzzer_alarm_active,
-    };
+    })
+}
 
-    // 7. Bangun Snapshot Baru secara Immutable (Tanpa memutasi snapshot lama)
+/// Langkah 7 (Fungsi Murni): Membangun GatewaySnapshot baru secara imutabel setelah validasi sukses.
+pub fn perbarui_snapshot_sukses(
+    snapshot: &GatewaySnapshot,
+    raw: &RawReading,
+    envelope: &M3IngestEnvelope,
+) -> GatewaySnapshot {
     let next_events: HashSet<String> = snapshot
         .processed_events
         .iter()
@@ -219,32 +220,95 @@ pub fn process_sensor_event_with_protocol_pure(
         .chain(std::iter::once(envelope.clone()))
         .collect();
 
-    let next_snapshot = GatewaySnapshot {
+    GatewaySnapshot {
         processed_events: next_events,
         last_sampling_time: next_last_time,
         m3_sink_records: next_m3_records,
         ..snapshot.clone()
-    };
+    }
+}
 
-    let msg = if envelope.buzzer_alarm_active {
-        format!(
+/// Fungsi murni pembentuk pesan status pengiriman ke Modul 3.
+fn format_pesan_sukses(protocol: &str, envelope: &M3IngestEnvelope) -> String {
+    if envelope.buzzer_alarm_active {
+        return format!(
             "[{protocol}] Diterima dengan ALARM BUZZER AKTIF (Quality: {:?}) -> Diteruskan ke ReadingSink M3",
             envelope.reading.quality
-        )
-    } else {
-        format!(
-            "[{protocol}] Validasi sukses (Quality: {:?}) -> SoilReading & PlotMeta diteruskan ke ReadingSink M3",
-            envelope.reading.quality
-        )
+        );
+    }
+    format!(
+        "[{protocol}] Validasi sukses (Quality: {:?}) -> SoilReading & PlotMeta diteruskan ke ReadingSink M3",
+        envelope.reading.quality
+    )
+}
+
+/// Jantung pipa pemrosesan murni Modul 2 (mendukung HTTP & MQTT).
+pub fn process_sensor_event_with_protocol_pure(
+    snapshot: &GatewaySnapshot,
+    raw: RawReading,
+    protocol: &str,
+) -> (GatewaySnapshot, PipelineOutcome) {
+    // 1. Cek jika jaringan sedang Offline -> retry habis -> simpan ke Offline Buffer (Immutable)
+    if !snapshot.network_online {
+        return tangani_jaringan_offline(snapshot, &raw, protocol);
+    }
+
+    // 2. Cek duplikasi event_id (Idempotency)
+    if let Err(rejected) = validasi_duplikasi_event(&snapshot.processed_events, &raw.event_id) {
+        return (snapshot.clone(), rejected);
+    }
+
+    // 3. Cek apakah perangkat terdaftar di Registry (Device Identification)
+    let device = match validasi_perangkat_terdaftar(&snapshot.registry, &raw.device_id) {
+        Ok(d) => d,
+        Err(rejected) => return (snapshot.clone(), rejected),
     };
+
+    // 4. Cek pemetaan pemilik & PlotMeta untuk kontrak Modul 3
+    let (owner, plot_meta) =
+        match validasi_pemetaan_kepemilikan(&snapshot.kepemilikan, &raw.device_id) {
+            Ok(mapped) => mapped,
+            Err(rejected) => return (snapshot.clone(), rejected),
+        };
+
+    // 5. Cek Interval Sampling (Sampling Interval Control)
+    if let Err(rejected) = validasi_interval_sampling(
+        &snapshot.last_sampling_time,
+        &raw.device_id,
+        raw.timestamp_sec,
+        device.sampling_interval_sec,
+    ) {
+        return (snapshot.clone(), rejected);
+    }
+
+    // 6. Validasi & Transformasi Fungsional (RawReading -> SoilReading) + Deteksi Anomali Edge
+    let envelope = match bangun_envelope_m3(&raw, plot_meta, owner) {
+        Ok(env) => env,
+        Err(rejected) => return (snapshot.clone(), rejected),
+    };
+
+    // 7. Bangun Snapshot Baru secara Immutable (Tanpa memutasi snapshot lama)
+    let next_snapshot = perbarui_snapshot_sukses(snapshot, &raw, &envelope);
+    let message = format_pesan_sukses(protocol, &envelope);
 
     (
         next_snapshot,
-        PipelineOutcome::ForwardedToM3 {
-            envelope,
-            message: msg,
-        },
+        PipelineOutcome::ForwardedToM3 { envelope, message },
     )
+}
+
+/// Fungsi akumulator murni untuk satu item saat Upload-on-Reconnect.
+fn proses_item_reconnect(
+    state: (GatewaySnapshot, Vec<PipelineOutcome>),
+    item: BufferedItem,
+) -> (GatewaySnapshot, Vec<PipelineOutcome>) {
+    let (current_snap, outcomes) = state;
+    let (next_snap, outcome) = process_sensor_event_pure(&current_snap, item.raw);
+    let next_outcomes = outcomes
+        .into_iter()
+        .chain(std::iter::once(outcome))
+        .collect();
+    (next_snap, next_outcomes)
 }
 
 /// Upload-on-Reconnect murni menggunakan Higher-Order Function `.fold()`.
@@ -260,15 +324,7 @@ pub fn flush_offline_buffer_pure(
     let (batch_to_send, _) =
         take_reconnect_batch(&snapshot.offline_buffer, snapshot.offline_buffer.len());
 
-    batch_to_send.into_iter().fold(
-        (online_snapshot, Vec::new()),
-        |(current_snap, outcomes), item| {
-            let (next_snap, outcome) = process_sensor_event_pure(&current_snap, item.raw);
-            let next_outcomes = outcomes
-                .into_iter()
-                .chain(std::iter::once(outcome))
-                .collect();
-            (next_snap, next_outcomes)
-        },
-    )
+    batch_to_send
+        .into_iter()
+        .fold((online_snapshot, Vec::new()), proses_item_reconnect)
 }
