@@ -43,13 +43,13 @@ impl Default for SqiWeights {
     /// Bobot komposit bawaan SQI: kelembapan `0.40`, pH `0.35`, EC `0.25` (jumlah = `1.00`).
     ///
     /// Referensi:
-    /// - Bünemann et al. (2018), *Soil quality – A critical review*, *Soil Biology and
-    ///   Biochemistry* 120, 105–125 & Wienhold, Karlen, Andrews, & Stott (2009), *Protocol for
-    ///   indicator scoring in the soil management assessment framework (SMAF)* (USDA-ARS):
-    ///   pembobotan *Minimum Data Set* (MDS) memprioritaskan faktor pembatas utama ekosistem.
-    /// - Agus & Subiksa (2008), Balittanah & ICRAF: pada lahan gambut, tata air/kelembapan
-    ///   menjadi faktor paling kritis (`0.40`, mencegah genangan & kekeringan ireversibel),
-    ///   diikuti kemasaman/pH (`0.35`, mengendalikan ketersediaan hara), lalu salinitas/EC (`0.25`).
+    /// - Wienhold, Karlen, Andrews, & Stott (2009), *Protocol for indicator scoring in the
+    ///   soil management assessment framework (SMAF)* (USDA-ARS, hal. 2 & 4) & Comakli &
+    ///   Turgut (2021), *Soil & Water Research* 16(4) (hal. 1 & 5): pembobotan *Minimum Data
+    ///   Set* (MDS) memprioritaskan faktor pembatas utama ekosistem.
+    /// - Agus & Subiksa (2008), Balittanah & ICRAF (hal. 12 & 15): pada lahan gambut, tata air
+    ///   (mencegah genangan & mengering tak balik) dan kemasaman pH menjadi pembatas utama;
+    ///   bobot operasional `0.40 / 0.35 / 0.25` ditetapkan tim dan dapat dikustomisasi lewat `SqiWeights`.
     fn default() -> Self {
         Self {
             moisture: 0.40,
@@ -90,13 +90,14 @@ impl Default for SqiConfig {
     ///
     /// Referensi:
     /// - `moisture_ideal_min: 45.0`, `moisture_ideal_max: 75.0`, `moisture_tolerance: 30.0`:
-    ///   Agus & Subiksa (2008), *Lahan Gambut: Potensi untuk Pertanian dan Aspek Lingkungan*
-    ///   (Balittanah & ICRAF) — rentang 45–75% VWC menjaga ketersediaan air sekaligus aerasi;
-    ///   deviasi 30% di luar rentang (mis. turun ke 15% mendekati *irreversible drying*) menurunkan
-    ///   sub-skor ke `0.0`.
+    ///   pita aman operasional lahan gambut di antara batas kering `32.2–37.4%` VWC (Kartiwa
+    ///   et al., 2026, *Fire* 9(1):24, hal. 13) dan jenuh pori `84.67–86.98%` (Sajarwan et al.,
+    ///   2021, *J. Tropical Soils*, hal. 1); deviasi 30% di luar pita (turun ke 15%) menurunkan
+    ///   sub-skor ke `0.0` (pencegahan kering tak balik; Agus & Subiksa, 2008, hal. 12).
     /// - `ph_ideal_min: 3.5`, `ph_ideal_max: 5.5`, `ph_tolerance: 2.0`: baseline pH budidaya
-    ///   lahan gambut tropis; deviasi >= 2.0 unit pH dari rentang ideal (100x perubahan H⁺ pada
-    ///   skala logaritmik; Khaleel & Anderson, 2025, ISU Pressbooks) menurunkan sub-skor ke `0.0`.
+    ///   lahan gambut tropis (pH alami `3–5`, cukup dinaikkan hingga `5`; Agus & Subiksa, 2008,
+    ///   hal. 15 & 18); deviasi >= 2.0 unit pH (100x perubahan H⁺ pada skala logaritmik;
+    ///   Khaleel & Anderson, 2025, ISU Pressbooks) menurunkan sub-skor ke `0.0`.
     /// - `ec_ideal_max: 1.0`, `ec_tolerance: 2.0`: Ayers & Westcot (1985), FAO Irrigation and
     ///   Drainage Paper No. 29 — EC <= 1.0 mS/cm optimal bagi tanaman sensitif, sedangkan
     ///   kelebihan +2.0 mS/cm (mencapai 3.0 mS/cm, batas stres berat FAO-29) menghasilkan sub-skor `0.0`.
@@ -225,8 +226,9 @@ pub fn calculate_ec_subscore(ec_ms_cm: f64, cfg: &SqiConfig) -> f64 {
 /// Mengklasifikasikan skor SQI (0–100) ke dalam kategori mutu tanah.
 ///
 /// Referensi:
-/// - Mengacu pada kategorisasi 4 tingkat mutu indeks kualitas tanah terstandardisasi 0–100
-///   (USDA-NRCS *Soil Quality Test Kit Guide*; Bünemann et al., 2018; Wienhold et al., 2009):
+/// - Mengacu pada klasifikasi standar indeks kualitas tanah 0–1 (diskalakan ke 0–100) pada
+///   Negrete-Rodríguez et al. (2024), *Agronomy* 14(12):2793, hal. 5, Tabel 2 (`Very High:
+///   0.80–1.00`, `High: 0.60–0.79`, `Moderate: 0.40–0.59`, `Low/Very Low: < 0.40`):
 ///   - `80.0..=100.0` => [`SqiCategory::Excellent`] (sangat baik / optimal)
 ///   - `60.0..80.0`   => [`SqiCategory::Good`] (baik, minor deviasi)
 ///   - `40.0..60.0`   => [`SqiCategory::Moderate`] (sedang, perlu koreksi)
@@ -242,8 +244,8 @@ pub fn classify_sqi(score: f64) -> SqiCategory {
 
 /// Menghitung Indeks Kualitas Tanah (SQI 0–100) komposit menggunakan konfigurasi kustom.
 ///
-/// Referensi rumus agregasi berbobot (*Weighted Additive SQI*; Bünemann et al., 2018, *SBB* 120;
-/// Wienhold, Karlen, Andrews, & Stott, 2009; Comakli & Turgut, 2021, *Soil & Water Research*):
+/// Referensi rumus agregasi berbobot (*Weighted Additive SQI*; Wienhold, Karlen, Andrews, &
+/// Stott, 2009, hal. 2; Comakli & Turgut, 2021, *Soil & Water Research* 16(4), hal. 1 & 5):
 /// `SQI = Σ(W_i × S_i)` dengan `Σ W_i = 1.0` dan setiap sub-skor `S_i ∈ [0, 100]`.
 pub fn calculate_sqi_with(
     moisture_pct: f64,

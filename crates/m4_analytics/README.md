@@ -40,16 +40,16 @@ Sesuai spesifikasi `pbl-fp-2026` dan `docs/architecture.md`, `m4_analytics` beri
 
 ---
 
-## Referensi Ilmiah Utama (100% *Open Access* / Publik Domain)
+## Referensi Ilmiah Utama (100% *Open Access* / Publik Domain — Terverifikasi per Halaman)
 
-- **Agus, F. & Subiksa, I. G. M. (2008).** *Lahan Gambut: Potensi untuk Pertanian dan Aspek Lingkungan*. Balittanah & ICRAF, Bogor. (Baseline pH gambut 3.5–5.5, rentang kelembapan 45–75%, pencegahan genangan & kekeringan ireversibel).
-- **Allen, R. G., Pereira, L. S., Raes, D., & Smith, M. (1998).** *Crop Evapotranspiration*, FAO Irrigation and Drainage Paper No. 56 (Bab 8 & Tabel 22). (Neraca air zona perakaran, konversi `1 mm = 1 L/m²`, kedalaman akar efektif).
-- **Ayers, R. S. & Westcot, D. W. (1985).** *Water Quality for Agriculture*, FAO Irrigation and Drainage Paper No. 29 (Rev. 1). (Ambang salinitas EC `1.0 / 2.0 / 3.0 mS/cm`).
-- **Phocaides, A. (2007).** *Handbook on Pressurized Irrigation Techniques* (2nd ed.), FAO. (Laju aplikasi emitter & durasi irigasi bertekanan).
-- **Bünemann, E. K. et al. (2018).** *Soil quality – A critical review*, *Soil Biology and Biochemistry* 120, 105–125 (CC-BY 4.0); **Wienhold, B. J., Karlen, D. L., Andrews, S. S., & Stott, D. E. (2009).** *Protocol for indicator scoring in the soil management assessment framework (SMAF)* (USDA-ARS); **USDA-NRCS** *Soil Quality Test Kit Guide*. (Fungsi sub-skor 0–100, kurva SMAF, dan SQI berbobot).
-- **Khaleel, A. & Anderson, A. (2025).** *Soil pH & Base Saturation*, Iowa State University Pressbooks; **Mickelbart, M. V. et al.** Purdue Extension *HO-241-W: Lowering Soil pH for Horticulture Crops*. (Skala logaritmik pH, kapasitas sangga tekstur tanah, dosis kapur dolomit & belerang elemental).
-- **Hyndman, R. J. & Athanasopoulos, G. (2021).** *Forecasting: Principles and Practice* (3rd ed., OTexts). (Regresi tren OLS, EMA, dan pelebaran margin ketidakpastian proporsional `√h`).
-- **Illowsky, B. & Dean, S. (2023).** *Introductory Statistics 2e* (Bab 7.1, OpenStax, CC-BY 4.0). (Kaidah praktis *Central Limit Theorem* `n >= 30` pada `quality_weighted_confidence`).
+- **Agus, F. & Subiksa, I. G. M. (2008).** *Lahan Gambut: Potensi untuk Pertanian dan Aspek Lingkungan*. Balittanah & ICRAF, Bogor. (hal. 12: sifat mengering tak balik; hal. 15 & 18: pH alami gambut `3–5` & cukup dinaikkan hingga `pH 5`; hal. 17: amelioran kapur).
+- **Allen, R. G., Pereira, L. S., Raes, D., & Smith, M. (1998).** *Crop Evapotranspiration*, FAO Irrigation and Drainage Paper No. 56 (Bab 8 Persamaan 82 & Tabel 22). (Neraca air zona perakaran `TAW = 1000(θ_FC − θ_WP) Z_r`, kedalaman akar tanaman dangkal `0.2–0.5 m`).
+- **Ayers, R. S. & Westcot, D. W. (1985).** *Water Quality for Agriculture*, FAO Irrigation and Drainage Paper No. 29 (Rev. 1, Tabel 1). (Ambang pembatasan salinitas `ECw < 0.7 / 0.7–3.0 / > 3.0 dS/m`).
+- **Phocaides, A. (2007).** *Handbook on Pressurized Irrigation Techniques* (2nd ed., Bab 3 & 10), FAO. (Laju aplikasi emitter `mm/h` & durasi irigasi bertekanan).
+- **Wienhold, B. J., Karlen, D. L., Andrews, S. S., & Stott, D. E. (2009).** *Protocol for indicator scoring in the soil management assessment framework (SMAF)* (USDA-ARS, hal. 2 & 4); **Comakli, E. & Turgut, B. (2021).** *Soil & Water Research* 16(4) (hal. 1, 5, 7 Tabel 6); **Negrete-Rodríguez, M. d. l. L. X. et al. (2024).** *Agronomy* 14(12):2793 (hal. 5 Tabel 2: kelas SQI `0.80–1.00 / 0.60–0.79 / 0.40–0.59 / < 0.40`).
+- **Khaleel, A. & Anderson, A. (2025).** *Soil pH & Base Saturation*, Iowa State University Pressbooks (skala logaritmik pH 10× H⁺ & kapasitas penyangga tekstur); **Landscape South Australia**, *Soil Lime Notepad* (hal. 2: rumus `Lime (t/ha) = (target pH − current pH) × soil texture factor`); **Mickelbart, M. V. et al.** Purdue Extension *HO-241-W* (hal. 1–3: pH optimal `6.0–6.5`, oksidasi belerang elemental & penyesuaian dosis pasir `-1/3`, liat `+1/2`).
+- **Hyndman, R. J. & Athanasopoulos, G. (2021).** *Forecasting: Principles and Practice* (3rd ed., OTexts, Bab 5 Tabel 5.2 & Bab 8). (Regresi tren OLS, EMA, dan pelebaran margin ketidakpastian `σ̂_h = σ̂√h`).
+- **Holmes, A., Illowsky, B., & Dean, S. (2023).** *Introductory Business Statistics 2e* (Bab 7.1, OpenStax, CC-BY 4.0). (Kaidah praktis *Central Limit Theorem* `30 observations or more` pada `quality_weighted_confidence`).
 
 
 ### Referensi tambahan: deteksi anomali dan skor risiko (`analytics/anomaly.rs`)
@@ -72,7 +72,7 @@ dibuka ulang sebelum dikutip.
 
 - **Genangan harus bertahan 30 menit.** Dampak genangan bergantung pada lamanya. Literatur menghitung dalam hari, jadi 30 menit adalah peringatan dini. Zhang dkk. (2025), *Frontiers in Plant Science*. https://pmc.ncbi.nlm.nih.gov/articles/PMC11866847/
 - **pH berubah 0,8 dalam 60 menit.** Tanah organik punya daya sangga (buffer) pH, sehingga perubahan besar dan cepat tidak wajar. Khaleel & Anderson (2025), *Soil pH*, Iowa State University. https://iastate.pressbooks.pub/isudp-2025-201/chapter/ph-base-saturation/
-- **Garam tinggi 2 bacaan berturut-turut.** Konfirmasi beberapa bacaan mengurangi alarm palsu. Souza dkk. (2026), *Sensors* 26(12), studi turbin angin yang menyarankan sekitar 3 sampai 5 bacaan. https://www.mdpi.com/1424-8220/26/12/3896
+- **Garam tinggi 2 bacaan berturut-turut.** Konfirmasi beberapa bacaan mengurangi alarm palsu. Nogueira, Michalski, Melani, Custodio, Zachariadis, & Souza (2026), *Sensors* 26(12):3896 (hal. 11: aktivasi alarm setelah `n` observasi anomali berturut-turut). https://www.mdpi.com/1424-8220/26/12/3896
 - **Label risiko 0,30 / 0,60 / 0,85.** Skor angka dikelompokkan menjadi tingkat risiko. Krisper (2021), arXiv 2103.05440 (pracetak). https://arxiv.org/pdf/2103.05440
 
 **Ditetapkan tim (belum ada sumber untuk angka persisnya):** durasi genangan 30 menit, perubahan pH 0,8 dalam

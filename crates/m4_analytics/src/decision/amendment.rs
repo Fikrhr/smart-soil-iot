@@ -5,13 +5,14 @@
 //!
 //! Dosis = faktor penyangga × selisih pH ke titik tengah rentang optimal.
 //!
-//! CATATAN AGRONOMI: faktor dolomit (pasir 150, lempung 250, liat 350 g/m² per kenaikan 1.0 pH)
-//! dan belerang elemental (30, 50, 70 g/m² per penurunan 1.0 pH) mengikuti pola kapasitas sangga
-//! tekstur tanah mineral (Khaleel & Anderson, 2025, Iowa State University Pressbooks; Mickelbart
-//! et al., Purdue Extension HO-241-W). Tanah gambut memiliki kapasitas sangga organik yang berbeda
-//! dari tanah mineral; gunakan `AmendmentConfig::peatland()` untuk rentang pH gambut (`3.5–5.5`,
-//! Agus & Subiksa, 2008) dan sesuaikan faktor penyangganya bila tersedia data kalibrasi spesifik
-//! tingkat kematangan gambut (fibrik/hemik/saprik).
+//! CATATAN AGRONOMI: rumus dosis `= (target_pH - aktual_pH) × faktor_tekstur` mengacu pada
+//! panduan pengapuran Landscape South Australia (*Soil Lime Notepad*, hal. 2; faktor tekstur
+//! meningkat dari pasir ke liat) & kapasitas sangga tekstur pada Khaleel & Anderson (2025,
+//! ISU Pressbooks), dengan nilai awal dolomit dari spesifikasi M4 (`150 / 250 / 350 g/m²` =
+//! `1.5 / 2.5 / 3.5 t/ha` per ΔpH). Untuk belerang elemental, `30 / 50 / 70 g/m²` per ΔpH
+//! selaras dengan tabel Purdue Extension *HO-241-W* (hal. 3: ~`48.8 g/m²` lempung, `-1/3`
+//! pasir, `+1/2` liat). Untuk lahan gambut, gunakan `AmendmentConfig::peatland()` (`pH 3.5–5.5`;
+//! Agus & Subiksa, 2008, hal. 15 & 18) dan sesuaikan faktor penyangga bila tersedia data lokal.
 
 use crate::error::{Result, SoilError};
 
@@ -26,12 +27,11 @@ impl SoilTexture {
     /// Takaran kapur dolomit (`g/m²`) untuk menaikkan pH sebesar `1.0` unit (100 g/m² = 1 t/ha).
     ///
     /// Referensi agronomi:
-    /// - Khaleel & Anderson (2025), *Soil pH & Base Saturation* (Iowa State University Pressbooks)
-    ///   & USDA-NRCS *Soil Quality Test Kit Guide*: kapasitas sangga (*pH buffering capacity*)
-    ///   meningkat seiring kandungan fraksi liat dan KTK, sehingga tanah berpasir membutuhkan
-    ///   dosis kapur paling rendah (`150 g/m²` ≈ 1.5 t/ha), lempung sedang (`250 g/m²` ≈ 2.5 t/ha),
-    ///   dan liat paling tinggi (`350 g/m²` ≈ 3.5 t/ha) per kenaikan 1.0 unit pH (selaras dengan
-    ///   dokumen spesifikasi M4).
+    /// - Landscape South Australia (*Soil Lime Notepad*, hal. 2) & Khaleel & Anderson (2025),
+    ///   *Soil pH & Base Saturation* (ISU Pressbooks): `Lime (t/ha) = ΔpH × soil texture factor`,
+    ///   dengan kebutuhan kapur meningkat seiring kapasitas sangga tekstur (panduan SA: pasir `2`,
+    ///   lempung berpasir `3`, lempung–liat `4 t/ha`). Nilai bawaan spesifikasi M4 memakai faktor
+    ///   konservatif `150 / 250 / 350 g/m²` (`1.5 / 2.5 / 3.5 t/ha`) per kenaikan 1.0 unit pH.
     pub fn lime_g_m2_per_ph(self) -> f32 {
         match self {
             SoilTexture::Sandy => 150.0,
@@ -44,12 +44,10 @@ impl SoilTexture {
     ///
     /// Referensi agronomi:
     /// - Mickelbart, Stanton, Hawkins, & Camberato (Purdue Extension *HO-241-W: Lowering Soil pH
-    ///   for Horticulture Crops*) & Khaleel & Anderson (2025), Iowa State University Pressbooks:
-    ///   oksidasi biologis belerang elemental (`S -> H₂SO₄`) memerlukan massa jauh lebih kecil
-    ///   dibanding pengapuran, lebih rendah pada tanah berpasir dan meningkat pada tanah lempung
-    ///   hingga liat sesuai kapasitas sangga: pasir `30 g/m²` (0.3 t/ha), lempung `50 g/m²`
-    ///   (0.5 t/ha), liat `70 g/m²` (0.7 t/ha). Nilai ini merupakan taksiran awal tanah mineral
-    ///   dan dapat dikustomisasi lewat `AmendmentConfig`.
+    ///   for Horticulture Crops*, hal. 1 & 3): bakteri mengoksidasi belerang elemental menjadi
+    ///   asam sulfat; tabel hal. 3 mencatat `1.0 lb/100 sq ft` (`≈ 48.8 g/m²`) untuk penurunan
+    ///   1 unit pH tanah sedang, dikurangi `1/3` untuk pasir (`≈ 32.5 g/m²`) dan ditambah `1/2`
+    ///   untuk liat (`≈ 73.2 g/m²`) — selaras dengan nilai `30 / 50 / 70 g/m²` di sini.
     pub fn sulfur_g_m2_per_ph(self) -> f32 {
         match self {
             SoilTexture::Sandy => 30.0,
@@ -98,9 +96,9 @@ impl Default for AmendmentConfig {
     /// (target tengah `6.4`).
     ///
     /// Referensi:
-    /// - Khaleel & Anderson (2025), *Soil pH & Base Saturation* (Iowa State University Pressbooks)
-    ///   & Purdue Extension *HO-241-W*: rentang pH `6.0–6.8` adalah zona ketersediaan maksimum
-    ///   sebagian besar unsur hara makro dan mikro pada tanah mineral.
+    /// - Mickelbart et al. (Purdue Extension *HO-241-W*, hal. 2: mayoritas tanaman optimal pada
+    ///   pH agak masam `6.0–6.5`) & spesifikasi awal M4 (`6.0–6.8`, target tengah `6.4`) untuk
+    ///   tanah mineral.
     /// - Catatan perbedaan dengan `RiskConfig` / `SqiConfig`: kedua modul tersebut memakai default
     ///   lahan gambut (`pH 3.5–5.5`). Untuk rekomendasi ameliorasi lahan gambut, gunakan
     ///   `AmendmentConfig::peatland()` atau `AmendmentConfig::for_texture(...)`.

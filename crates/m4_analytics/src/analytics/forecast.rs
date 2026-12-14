@@ -63,8 +63,9 @@ impl Default for ForecastConfig {
     ///   karena ekstrapolasi linear tanpa model hujan/evapotranspirasi eksternal menurun tajam
     ///   setelah 24 jam.
     /// - `moisture_wet_threshold_pct: 85.0` & `moisture_dry_threshold_pct: 45.0`: diselaraskan
-    ///   dengan ambang genangan (`WaterloggingConfig`) dan batas aman bawah lahan gambut
-    ///   (`RiskConfig` / `SqiConfig`; Agus & Subiksa, 2008).
+    ///   dengan ambang genangan (`WaterloggingConfig`, Sajarwan et al., 2021, hal. 1: jenuh
+    ///   `84.67–86.98%`) dan batas aman bawah lahan gambut (`RiskConfig` / `SqiConfig`, di atas
+    ///   ambang kering `32.2–37.4%` pada Kartiwa et al., 2026, hal. 13).
     /// - `max_eta_hours: 72.0`: batas pelaporan ETA 3 hari (di atas 72 jam ekstrapolasi linear
     ///   tidak lagi reliabel untuk pengambilan keputusan lapangan).
     fn default() -> Self {

@@ -85,9 +85,9 @@ pub(crate) fn ordered_finite_series(
 /// Menghitung tingkat kepercayaan (`0.0..=1.0`) berdasarkan jumlah dan kualitas sampel.
 ///
 /// Dasar penetapan parameter:
-/// - Penyebut `30.0`: mengacu kaidah praktis *Central Limit Theorem* (`n >= 30`; Illowsky &
-///   Dean, 2023, *Introductory Statistics 2e*, OpenStax, Bab 7.1) sebagai ukuran sampel
-///   minimum agar estimasi rata-rata jendela stabil secara statistik (`confidence = 1.0`).
+/// - Penyebut `30.0`: mengacu kaidah praktis *Central Limit Theorem* (`n >= 30`; Holmes,
+///   Illowsky, & Dean, 2023, *Introductory Business Statistics 2e*, OpenStax, Bab 7.1:
+///   *"30 observations or more"*) agar estimasi rata-rata jendela stabil (`confidence = 1.0`).
 /// - `QualityFlag::Good` berbobot `1.0` (penuh).
 /// - `QualityFlag::Suspect` berbobot `0.5` (penalti setengah bobot agar ketidakpastian sensor
 ///   tercermin pada `Confidence` tanpa membuang seluruh informasi tren).

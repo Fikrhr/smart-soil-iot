@@ -26,15 +26,15 @@ impl Default for IrrigationConfig {
     /// Nilai bawaan dari dokumen spesifikasi M4 (target 70%, akar 25 cm, emitter 25 L/jam/m²).
     ///
     /// Referensi agronomi:
-    /// - `target_moisture_pct: 70.0`: kapasitas lapang (*field capacity*) operasional untuk
-    ///   media/lahan gambut–organik yang memiliki porositas tinggi (Agus & Subiksa, 2008,
-    ///   Balittanah & ICRAF; tetap berada di dalam pita ideal 45–75% VWC).
-    /// - `root_depth_cm: 25.0`: kedalaman zona perakaran efektif tipikal tanaman hortikultura/
-    ///   sayuran dangkal (~20–30 cm; Allen et al., 1998, FAO Irrigation and Drainage Paper No. 56,
-    ///   Tabel 22).
+    /// - `target_moisture_pct: 70.0`: target kelembapan operasional lahan gambut (berada di
+    ///   dalam pita aman `45–75%` VWC dengan margin aerasi ~15% di bawah titik jenuh pori
+    ///   `84.67–86.98%` pada Sajarwan et al., 2021, *J. Tropical Soils*, hal. 1).
+    /// - `root_depth_cm: 25.0`: nilai awal zona perakaran dangkal dari spesifikasi M4, selaras
+    ///   dengan rentang perakaran tanaman hortikultura dangkal pada Allen et al. (1998), FAO-56
+    ///   Tabel 22 (mis. stroberi `0.2–0.3 m` / `20–30 cm`, sayuran kecil `0.3–0.5 m`).
     /// - `emitter_flow_lph_per_m2: 25.0`: laju aplikasi irigasi mikro/sprinkler-drip petak
-    ///   (25 L/jam/m² = 25 mm/jam; FAO Irrigation and Drainage Paper No. 56 & spesifikasi
-    ///   aktuator M4, dapat diubah per konfigurasi petak).
+    ///   (`25 L/jam/m² = 25 mm/jam`; Phocaides, 2007, FAO & spesifikasi aktuator M4, dapat diubah
+    ///   per konfigurasi petak).
     fn default() -> Self {
         Self {
             target_moisture_pct: 70.0,

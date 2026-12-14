@@ -30,12 +30,12 @@ impl Default for WaterloggingConfig {
     /// Ambang bawaan genangan lahan gambut: kelembapan >= 85% VWC selama >= 30 menit.
     ///
     /// Referensi:
-    /// - Agus & Subiksa (2008), *Lahan Gambut: Potensi untuk Pertanian dan Aspek Lingkungan*
-    ///   (Balittanah & ICRAF) & Sajarwan, Jaya, & Banuwa (2021), *J. Tropical Soils* 26(1):
-    ///   kadar air jenuh gambut berada di kisaran 80–88% sehingga >= 85% menandai kondisi jenuh.
-    /// - Zhang et al. (2025), *Frontiers in Plant Science* (`PMC11866847`): dampak genangan
-    ///   bergantung pada lamanya durasi; batas 30 menit ditetapkan tim sebagai peringatan dini
-    ///   sekaligus penyaring lonjakan sesaat (*transient spike*).
+    /// - Sajarwan, Jaya, & Banuwa (2021), *J. Tropical Soils* 26(1), hal. 1 & 8: total pori
+    ///   (kondisi jenuh) permukaan gambut Sebangau adalah `84.67–86.98%`, sehingga `>= 85%`
+    ///   menandai kondisi jenuh air.
+    /// - Zhang et al. (2025), *Frontiers in Plant Science* (`PMC11866847`, hal. 1): dampak
+    ///   genangan bergantung pada durasi defisiensi oksigen (hipoksia); batas `30 menit`
+    ///   ditetapkan tim sebagai peringatan dini sekaligus penyaring lonjakan sesaat.
     fn default() -> Self {
         Self {
             moisture_threshold_pct: 85.0,
@@ -79,11 +79,11 @@ impl Default for SalinityConfig {
     /// Ambang bawaan stres salinitas: EC > 2.0 mS/cm pada minimal 2 sampel berturut-turut.
     ///
     /// Referensi:
-    /// - Ayers & Westcot (1985), *Water Quality for Agriculture*, FAO Irrigation and Drainage
-    ///   Paper No. 29 (Rev. 1) & El-Ramady et al. (2024), *Soil Systems* 8(1):11:
-    ///   EC > 2.0 mS/cm (= dS/m) mulai menimbulkan hambatan osmotik pada tanaman sensitif hingga moderat.
-    /// - Souza et al. (2026), *Sensors* 26(12):3896: konfirmasi pembacaan berturut-turut
-    ///   mengurangi alarm palsu (nilai awal `min_consecutive = 2` ditetapkan tim).
+    /// - Ayers & Westcot (1985), *Water Quality for Agriculture*, FAO-29 Rev. 1 (Tabel 1) &
+    ///   El-Ramady et al. (2024), *Soil Systems* 8(1):11 (hal. 5): tanaman peka mulai mengalami
+    ///   penurunan hasil sekitar EC `2 dS/m` (`2.0 mS/cm`, kategori *Slightly Saline* `2–4 dS/m`).
+    /// - Nogueira et al. (2026), *Sensors* 26(12):3896 (hal. 11): aktivasi alarm setelah `n`
+    ///   pembacaan anomali berturut-turut mengurangi alarm palsu (nilai awal `2` ditetapkan tim).
     fn default() -> Self {
         Self {
             ec_threshold_ms_cm: 2.0,
@@ -341,16 +341,14 @@ impl Default for RiskConfig {
     /// Ambang risiko bawaan untuk baseline lahan gambut tropis.
     ///
     /// Referensi:
-    /// - `ph_ideal_min: 3.5`, `ph_ideal_max: 5.5`: Agus & Subiksa (2008), *Lahan Gambut:
-    ///   Potensi untuk Pertanian dan Aspek Lingkungan* (Balittanah & ICRAF) — pH alami
-    ///   gambut tropis Indonesia berkisar 3.0–5.0, dan rentang 3.5–5.5 dipakai sebagai
-    ///   baseline operasional budidaya gambut agar pengapuran tidak berlebihan.
-    /// - `ph_scale: 1.0`: deviasi 1.0 unit pH (perubahan 10x aktivitas H⁺ pada skala logaritmik;
-    ///   Khaleel & Anderson, 2025, Iowa State University Pressbooks) dipetakan ke skor risiko `1.0`.
-    /// - `ec_ideal_max: 1.0`, `ec_scale: 2.0`: Ayers & Westcot (1985), FAO-29 & Behera et al.
-    ///   (2022), *Frontiers in Plant Science* — EC <= 1.0 mS/cm aman bagi tanaman sensitif,
-    ///   sedangkan kelebihan +2.0 mS/cm (mencapai 3.0 mS/cm) masuk pembatasan salinitas berat
-    ///   (skor risiko `1.0`).
+    /// - `ph_ideal_min: 3.5`, `ph_ideal_max: 5.5`: Agus & Subiksa (2008), *Lahan Gambut*
+    ///   (Balittanah & ICRAF, hal. 15 & 18) — pH alami gambut Indonesia `3–5` dan pengapuran
+    ///   cukup sampai `pH 5`; rentang operasional `3.5–5.5` mencegah pengapuran berlebih.
+    /// - `ph_scale: 1.0`: deviasi 1.0 unit pH = perubahan 10x konsentrasi H⁺ pada skala
+    ///   logaritmik (Khaleel & Anderson, 2025, Iowa State University Pressbooks).
+    /// - `ec_ideal_max: 1.0`, `ec_scale: 2.0`: Behera et al. (2022), *Frontiers in Plant
+    ///   Science* (hal. 1, ambang salinitas sayuran `1–2.5 dS/m`) & Ayers & Westcot (1985),
+    ///   FAO-29 Tabel 1 (`> 3.0 dS/m` pembatasan salinitas berat, skor risiko `1.0`).
     fn default() -> Self {
         Self {
             ph_ideal_min: 3.5,
@@ -396,15 +394,15 @@ fn make_score(kind: RiskKind, raw: f32, confidence: Confidence) -> RiskScore {
 /// Skor risiko lengkap: Waterlogging, Dryness, serta PhShift dan EcAnomaly
 /// (dua terakhir hanya dihitung bila rata-ratanya tersedia).
 ///
-/// Referensi rumus normalisasi kelembapan (Agus & Subiksa, 2008; FAO-56; fungsi skor linear
-/// 0–1 diadaptasi dari Comakli & Turgut, 2021, *Soil & Water Research* 16(4); pembanding
-/// ambang kering gambut pada Kartiwa et al., 2026, *Fire* 9(1):24):
-/// - Rentang aman kelembapan ditetapkan `45%–75%` VWC (skor risiko `0.0`).
-/// - `wet = (mean_moisture - 75.0) / 20.0`: meningkat linear dari `0.0` pada 75% hingga
-///   jenuh kritis `1.0` pada 95% VWC (`75 + 20`), lalu dibatasi `[0.0, 1.0]` oleh `make_score`.
-/// - `dry = -(mean_moisture - 45.0) / 25.0`: meningkat linear dari `0.0` pada 45% hingga
-///   kekeringan kritis `1.0` pada 20% VWC (`45 - 25`, mendekati risiko *irreversible drying*
-///   pada tanah gambut).
+/// Referensi rumus normalisasi kelembapan:
+/// - Bentuk fungsi skor linear 0–1 diadaptasi dari Comakli & Turgut (2021), *Soil & Water
+///   Research* 16(4), hal. 5 & 7 (Tabel 6), dengan arah dibalik (`1.0` = risiko tertinggi).
+/// - Rentang aman operasional `45%–75%` VWC ditetapkan tim dengan margin aman di antara batas
+///   kering bahaya gambut `32.2–37.4%` VWC (Kartiwa et al., 2026, *Fire* 9(1):24, hal. 13) dan
+///   titik jenuh pori gambut `84.67–86.98%` (Sajarwan et al., 2021, *J. Tropical Soils*, hal. 1),
+///   serta untuk menghindari sifat mengering tak balik gambut (Agus & Subiksa, 2008, hal. 12).
+/// - `wet = (mean_moisture - 75.0) / 20.0`: meningkat linear dari `0.0` (75%) hingga `1.0` (95%).
+/// - `dry = -(mean_moisture - 45.0) / 25.0`: meningkat linear dari `0.0` (45%) hingga `1.0` (20%).
 ///
 /// Catatan gaya fungsional (`.chain(ph_risk).chain(ec_risk)`):
 /// Di Rust, `Option<T>` mengimplementasikan `IntoIterator` (0 elemen jika `None`, 1 elemen
