@@ -404,10 +404,10 @@ fn make_score(kind: RiskKind, raw: f32, confidence: Confidence) -> RiskScore {
 /// - `wet = (mean_moisture - 75.0) / 20.0`: meningkat linear dari `0.0` (75%) hingga `1.0` (95%).
 /// - `dry = -(mean_moisture - 45.0) / 25.0`: meningkat linear dari `0.0` (45%) hingga `1.0` (20%).
 ///
-/// Catatan gaya fungsional (`.chain(ph_risk).chain(ec_risk)`):
+/// Catatan gaya fungsional (`.chain([ph_risk, ec_risk].into_iter().flatten())`):
 /// Di Rust, `Option<T>` mengimplementasikan `IntoIterator` (0 elemen jika `None`, 1 elemen
-/// jika `Some`). Dua pemanggilan `.chain(...)` menggabungkan risiko pH dan EC yang bersifat
-/// opsional ke array `[Waterlogging, Dryness]` secara murni tanpa mutasi `Vec::push`.
+/// jika `Some`). `flatten` membuang risiko pH dan EC yang `None`, lalu satu `.chain(...)`
+/// menyambungkannya ke array `[Waterlogging, Dryness]` secara murni tanpa mutasi `Vec::push`.
 pub fn evaluate_risks_with(
     inputs: &RiskInputs,
     confidence: Confidence,
@@ -428,8 +428,7 @@ pub fn evaluate_risks_with(
         make_score(RiskKind::Dryness, dry, confidence),
     ]
     .into_iter()
-    .chain(ph_risk)
-    .chain(ec_risk)
+    .chain([ph_risk, ec_risk].into_iter().flatten())
     .collect()
 }
 
