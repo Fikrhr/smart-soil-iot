@@ -76,6 +76,47 @@ pub fn process_m1_snapshot_pure(
     }
 }
 
+/// Langkah 1 (Fungsi Murni): Menyimpan data ke Offline Buffer secara imutabel jika jaringan mati.
+pub fn tangani_jaringan_offline(
+    snapshot: &GatewaySnapshot,
+    raw: &RawReading,
+    protocol: &str,
+) -> (GatewaySnapshot, PipelineOutcome) {
+    let next_buffer =
+        enqueue_after_retry_exhausted(&snapshot.offline_buffer, raw.clone(), protocol, 3, 500);
+    let buffered_count = next_buffer.len();
+    let next_snapshot = GatewaySnapshot {
+        offline_buffer: next_buffer,
+        ..snapshot.clone()
+    };
+    let message = format!(
+        "[{protocol}] Jaringan OFFLINE: Retry 3x (500ms, 1000ms, 2000ms) gagal -> Event '{}' dari '{}' disimpan ke Offline Buffer (Total antrean: {buffered_count})",
+        raw.event_id, raw.device_id
+    );
+    (
+        next_snapshot,
+        PipelineOutcome::BufferedOffline {
+            buffered_count,
+            message,
+        },
+    )
+}
+
+/// Langkah 2 (Fungsi Murni): Memastikan event_id belum pernah diproses sebelumnya (Idempotency).
+#[allow(clippy::result_large_err)]
+pub fn validasi_duplikasi_event(
+    processed_events: &HashSet<String>,
+    event_id: &str,
+) -> Result<(), PipelineOutcome> {
+    if processed_events.contains(event_id) {
+        return Err(PipelineOutcome::Rejected {
+            code: 409,
+            reason: format!("Event '{event_id}' sudah pernah diproses sebelumnya"),
+        });
+    }
+    Ok(())
+}
+
 /// Langkah 3 (Fungsi Murni): Memastikan perangkat terdaftar di Registry Modul 2.
 #[allow(clippy::result_large_err)]
 pub fn validasi_perangkat_terdaftar<'a>(
@@ -116,21 +157,89 @@ pub fn validasi_interval_sampling(
     current_timestamp_sec: u64,
     sampling_interval_sec: u64,
 ) -> Result<(), PipelineOutcome> {
-    match last_sampling_time
-        .get(device_id)
-        .filter(|&&last_ts| !check_interval(current_timestamp_sec, last_ts, sampling_interval_sec))
-    {
-        Some(&last_ts) => {
-            let selisih = current_timestamp_sec.saturating_sub(last_ts);
-            Err(PipelineOutcome::Rejected {
-                code: 429,
-                reason: format!(
-                    "Sampling terlalu cepat ({selisih}s < interval {sampling_interval_sec}s). Menghemat baterai 18650 & kuota SIM7000E."
-                ),
-            })
-        }
-        None => Ok(()),
+    let Some(&last_ts) = last_sampling_time.get(device_id) else {
+        return Ok(());
+    };
+    if check_interval(current_timestamp_sec, last_ts, sampling_interval_sec) {
+        return Ok(());
     }
+    let selisih = current_timestamp_sec.saturating_sub(last_ts);
+    Err(PipelineOutcome::Rejected {
+        code: 429,
+        reason: format!(
+            "Sampling terlalu cepat ({selisih}s < interval {sampling_interval_sec}s). Menghemat baterai 18650 & kuota SIM7000E."
+        ),
+    })
+}
+
+/// Langkah 6 (Fungsi Murni): Validasi rentang fisik, transformasi SoilReading, dan deteksi anomali edge.
+#[allow(clippy::result_large_err)]
+pub fn bangun_envelope_m3(
+    raw: &RawReading,
+    plot_meta: PlotMeta,
+    owner_username: String,
+) -> Result<M3IngestEnvelope, PipelineOutcome> {
+    let reading = validate_and_transform(raw, &plot_meta)
+        .map_err(|reason| PipelineOutcome::Rejected { code: 400, reason })?;
+    let anomalies = check_anomaly(raw);
+    let buzzer_alarm_active = should_trigger_buzzer(reading.quality);
+
+    Ok(M3IngestEnvelope {
+        reading,
+        plot_meta,
+        owner_username,
+        anomalies,
+        buzzer_alarm_active,
+    })
+}
+
+/// Langkah 7 (Fungsi Murni): Membangun GatewaySnapshot baru secara imutabel setelah validasi sukses.
+pub fn perbarui_snapshot_sukses(
+    snapshot: &GatewaySnapshot,
+    raw: &RawReading,
+    envelope: &M3IngestEnvelope,
+) -> GatewaySnapshot {
+    let next_events: HashSet<String> = snapshot
+        .processed_events
+        .iter()
+        .cloned()
+        .chain(std::iter::once(raw.event_id.clone()))
+        .collect();
+
+    let next_last_time: HashMap<String, u64> = snapshot
+        .last_sampling_time
+        .iter()
+        .map(|(k, v)| (k.clone(), *v))
+        .chain(std::iter::once((raw.device_id.clone(), raw.timestamp_sec)))
+        .collect();
+
+    let next_m3_records: Vec<M3IngestEnvelope> = snapshot
+        .m3_sink_records
+        .iter()
+        .cloned()
+        .chain(std::iter::once(envelope.clone()))
+        .collect();
+
+    GatewaySnapshot {
+        processed_events: next_events,
+        last_sampling_time: next_last_time,
+        m3_sink_records: next_m3_records,
+        ..snapshot.clone()
+    }
+}
+
+/// Fungsi murni pembentuk pesan status pengiriman ke Modul 3.
+fn format_pesan_sukses(protocol: &str, envelope: &M3IngestEnvelope) -> String {
+    if envelope.buzzer_alarm_active {
+        return format!(
+            "[{protocol}] Diterima dengan ALARM BUZZER AKTIF (Quality: {:?}) -> Diteruskan ke ReadingSink M3",
+            envelope.reading.quality
+        );
+    }
+    format!(
+        "[{protocol}] Validasi sukses (Quality: {:?}) -> SoilReading & PlotMeta diteruskan ke ReadingSink M3",
+        envelope.reading.quality
+    )
 }
 
 /// Jantung pipa pemrosesan murni Modul 2 (mendukung HTTP & MQTT).
@@ -141,34 +250,12 @@ pub fn process_sensor_event_with_protocol_pure(
 ) -> (GatewaySnapshot, PipelineOutcome) {
     // 1. Cek jika jaringan sedang Offline -> retry habis -> simpan ke Offline Buffer (Immutable)
     if !snapshot.network_online {
-        let next_buffer =
-            enqueue_after_retry_exhausted(&snapshot.offline_buffer, raw.clone(), protocol, 3, 500);
-        let count = next_buffer.len();
-        let next_snapshot = GatewaySnapshot {
-            offline_buffer: next_buffer,
-            ..snapshot.clone()
-        };
-        return (
-            next_snapshot,
-            PipelineOutcome::BufferedOffline {
-                buffered_count: count,
-                message: format!(
-                    "[{protocol}] Jaringan OFFLINE: Retry 3x (500ms, 1000ms, 2000ms) gagal -> Event '{}' dari '{}' disimpan ke Offline Buffer (Total antrean: {count})",
-                    raw.event_id, raw.device_id
-                ),
-            },
-        );
+        return tangani_jaringan_offline(snapshot, &raw, protocol);
     }
 
     // 2. Cek duplikasi event_id (Idempotency)
-    if snapshot.processed_events.contains(&raw.event_id) {
-        return (
-            snapshot.clone(),
-            PipelineOutcome::Rejected {
-                code: 409,
-                reason: format!("Event '{}' sudah pernah diproses sebelumnya", raw.event_id),
-            },
-        );
+    if let Err(rejected) = validasi_duplikasi_event(&snapshot.processed_events, &raw.event_id) {
+        return (snapshot.clone(), rejected);
     }
 
     // 3. Cek apakah perangkat terdaftar di Registry (Device Identification)
@@ -195,78 +282,33 @@ pub fn process_sensor_event_with_protocol_pure(
     }
 
     // 6. Validasi & Transformasi Fungsional (RawReading -> SoilReading) + Deteksi Anomali Edge
-    let soil_reading = match validate_and_transform(&raw, &plot_meta) {
-        Ok(r) => r,
-        Err(err_msg) => {
-            return (
-                snapshot.clone(),
-                PipelineOutcome::Rejected {
-                    code: 400,
-                    reason: err_msg,
-                },
-            );
-        }
-    };
-
-    let anomalies = check_anomaly(&raw);
-    let buzzer_alarm_active = should_trigger_buzzer(soil_reading.quality);
-
-    let envelope = M3IngestEnvelope {
-        reading: soil_reading,
-        plot_meta,
-        owner_username: owner,
-        anomalies,
-        buzzer_alarm_active,
+    let envelope = match bangun_envelope_m3(&raw, plot_meta, owner) {
+        Ok(env) => env,
+        Err(rejected) => return (snapshot.clone(), rejected),
     };
 
     // 7. Bangun Snapshot Baru secara Immutable (Tanpa memutasi snapshot lama)
-    let next_events: HashSet<String> = snapshot
-        .processed_events
-        .iter()
-        .cloned()
-        .chain(std::iter::once(raw.event_id.clone()))
-        .collect();
-
-    let next_last_time: HashMap<String, u64> = snapshot
-        .last_sampling_time
-        .iter()
-        .map(|(k, v)| (k.clone(), *v))
-        .chain(std::iter::once((raw.device_id.clone(), raw.timestamp_sec)))
-        .collect();
-
-    let next_m3_records: Vec<M3IngestEnvelope> = snapshot
-        .m3_sink_records
-        .iter()
-        .cloned()
-        .chain(std::iter::once(envelope.clone()))
-        .collect();
-
-    let next_snapshot = GatewaySnapshot {
-        processed_events: next_events,
-        last_sampling_time: next_last_time,
-        m3_sink_records: next_m3_records,
-        ..snapshot.clone()
-    };
-
-    let msg = if envelope.buzzer_alarm_active {
-        format!(
-            "[{protocol}] Diterima dengan ALARM BUZZER AKTIF (Quality: {:?}) -> Diteruskan ke ReadingSink M3",
-            envelope.reading.quality
-        )
-    } else {
-        format!(
-            "[{protocol}] Validasi sukses (Quality: {:?}) -> SoilReading & PlotMeta diteruskan ke ReadingSink M3",
-            envelope.reading.quality
-        )
-    };
+    let next_snapshot = perbarui_snapshot_sukses(snapshot, &raw, &envelope);
+    let message = format_pesan_sukses(protocol, &envelope);
 
     (
         next_snapshot,
-        PipelineOutcome::ForwardedToM3 {
-            envelope,
-            message: msg,
-        },
+        PipelineOutcome::ForwardedToM3 { envelope, message },
     )
+}
+
+/// Fungsi akumulator murni untuk satu item saat Upload-on-Reconnect.
+fn proses_item_reconnect(
+    state: (GatewaySnapshot, Vec<PipelineOutcome>),
+    item: BufferedItem,
+) -> (GatewaySnapshot, Vec<PipelineOutcome>) {
+    let (current_snap, outcomes) = state;
+    let (next_snap, outcome) = process_sensor_event_pure(&current_snap, item.raw);
+    let next_outcomes = outcomes
+        .into_iter()
+        .chain(std::iter::once(outcome))
+        .collect();
+    (next_snap, next_outcomes)
 }
 
 /// Upload-on-Reconnect murni menggunakan Higher-Order Function `.fold()`.
@@ -282,15 +324,7 @@ pub fn flush_offline_buffer_pure(
     let (batch_to_send, _) =
         take_reconnect_batch(&snapshot.offline_buffer, snapshot.offline_buffer.len());
 
-    batch_to_send.into_iter().fold(
-        (online_snapshot, Vec::new()),
-        |(current_snap, outcomes), item| {
-            let (next_snap, outcome) = process_sensor_event_pure(&current_snap, item.raw);
-            let next_outcomes = outcomes
-                .into_iter()
-                .chain(std::iter::once(outcome))
-                .collect();
-            (next_snap, next_outcomes)
-        },
-    )
+    batch_to_send
+        .into_iter()
+        .fold((online_snapshot, Vec::new()), proses_item_reconnect)
 }
