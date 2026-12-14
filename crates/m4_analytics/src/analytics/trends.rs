@@ -87,8 +87,8 @@ pub fn slope_per_hour(points: &[(DateTime<Utc>, f32)]) -> Option<f32> {
 ///   resolusi kuantisasi 1 step bulat setara `1/3 ≈ 0.33%`. Deadband `0.5%/jam` (~1.5 step)
 ///   menyaring jitter ±1 digit kuantisasi sekaligus selaras dengan skala `0–100%` kelembapan.
 /// - `Ph` (`0.05 unit pH/jam`): rentang biologis pH sangat sempit (0–14, efektif 3.5–8.0) dan
-///   bersifat logaritmik (Brady & Weil, 2016), sehingga pergeseran 0.05/jam (0.6 unit/12 jam)
-///   sudah bermakna secara agronomis.
+///   bersifat logaritmik (Khaleel & Anderson, 2025, ISU Pressbooks), sehingga pergeseran
+///   0.05/jam (0.6 unit/12 jam) sudah bermakna secara agronomis.
 /// - `Ec` (`0.05 mS/cm/jam`): rentang operasional EC umumnya 0–4 mS/cm (FAO-29, Ayers &
 ///   Westcot, 1985), sehingga perubahan 0.05 mS/cm/jam (0.6 mS/cm dalam 12 jam) cukup
 ///   signifikan untuk menandai tren akumulasi garam atau pencucian hara.

@@ -40,14 +40,16 @@ Sesuai spesifikasi `pbl-fp-2026` dan `docs/architecture.md`, `m4_analytics` beri
 
 ---
 
-## Referensi Ilmiah Utama
+## Referensi Ilmiah Utama (100% *Open Access* / Publik Domain)
 
 - **Agus, F. & Subiksa, I. G. M. (2008).** *Lahan Gambut: Potensi untuk Pertanian dan Aspek Lingkungan*. Balittanah & ICRAF, Bogor. (Baseline pH gambut 3.5–5.5, rentang kelembapan 45–75%, pencegahan genangan & kekeringan ireversibel).
-- **Allen, R. G., Pereira, L. S., Raes, D., & Smith, M. (1998).** *Crop Evapotranspiration*, FAO Irrigation and Drainage Paper No. 56. (Neraca air zona perakaran, konversi `1 mm = 1 L/m²`, kedalaman akar efektif).
+- **Allen, R. G., Pereira, L. S., Raes, D., & Smith, M. (1998).** *Crop Evapotranspiration*, FAO Irrigation and Drainage Paper No. 56 (Bab 8 & Tabel 22). (Neraca air zona perakaran, konversi `1 mm = 1 L/m²`, kedalaman akar efektif).
 - **Ayers, R. S. & Westcot, D. W. (1985).** *Water Quality for Agriculture*, FAO Irrigation and Drainage Paper No. 29 (Rev. 1). (Ambang salinitas EC `1.0 / 2.0 / 3.0 mS/cm`).
-- **Andrews, S. S., Karlen, D. L., & Cambardella, C. A. (2004).** *The Soil Management Assessment Framework (SMAF)*, SSSAJ 68(6), 1945–1962; **Karlen et al. (2003)**, *Geoderma* 114. (Fungsi sub-skor 0–100 dan SQI berbobot).
-- **Brady, N. C. & Weil, R. R. (2016).** *The Nature and Properties of Soils* (15th ed.); **Havlin et al. (2014).** *Soil Fertility and Fertilizers* (8th ed.). (Skala logaritmik pH, kapasitas sangga tekstur tanah, dosis kapur dolomit & belerang elemental).
-- **Hyndman, R. J. & Athanasopoulos, G. (2021).** *Forecasting: Principles and Practice* (3rd ed.). (Regresi tren OLS, EMA, dan pelebaran margin ketidakpastian proporsional `√h`).
+- **Phocaides, A. (2007).** *Handbook on Pressurized Irrigation Techniques* (2nd ed.), FAO. (Laju aplikasi emitter & durasi irigasi bertekanan).
+- **Bünemann, E. K. et al. (2018).** *Soil quality – A critical review*, *Soil Biology and Biochemistry* 120, 105–125 (CC-BY 4.0); **Wienhold, B. J., Karlen, D. L., Andrews, S. S., & Stott, D. E. (2009).** *Protocol for indicator scoring in the soil management assessment framework (SMAF)* (USDA-ARS); **USDA-NRCS** *Soil Quality Test Kit Guide*. (Fungsi sub-skor 0–100, kurva SMAF, dan SQI berbobot).
+- **Khaleel, A. & Anderson, A. (2025).** *Soil pH & Base Saturation*, Iowa State University Pressbooks; **Mickelbart, M. V. et al.** Purdue Extension *HO-241-W: Lowering Soil pH for Horticulture Crops*. (Skala logaritmik pH, kapasitas sangga tekstur tanah, dosis kapur dolomit & belerang elemental).
+- **Hyndman, R. J. & Athanasopoulos, G. (2021).** *Forecasting: Principles and Practice* (3rd ed., OTexts). (Regresi tren OLS, EMA, dan pelebaran margin ketidakpastian proporsional `√h`).
+- **Illowsky, B. & Dean, S. (2023).** *Introductory Statistics 2e* (Bab 7.1, OpenStax, CC-BY 4.0). (Kaidah praktis *Central Limit Theorem* `n >= 30` pada `quality_weighted_confidence`).
 
 
 ### Referensi tambahan: deteksi anomali dan skor risiko (`analytics/anomaly.rs`)

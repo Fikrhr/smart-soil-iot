@@ -31,8 +31,11 @@ impl Default for WaterloggingConfig {
     ///
     /// Referensi:
     /// - Agus & Subiksa (2008), *Lahan Gambut: Potensi untuk Pertanian dan Aspek Lingkungan*
-    ///   (Balittanah & ICRAF): kondisi jenuh air berkepanjangan (> 80–85% VWC) memicu
-    ///   hipoksia akar; durasi 30 menit menyaring lonjakan sesaat (*transient spike*) sensor.
+    ///   (Balittanah & ICRAF) & Sajarwan, Jaya, & Banuwa (2021), *J. Tropical Soils* 26(1):
+    ///   kadar air jenuh gambut berada di kisaran 80–88% sehingga >= 85% menandai kondisi jenuh.
+    /// - Zhang et al. (2025), *Frontiers in Plant Science* (`PMC11866847`): dampak genangan
+    ///   bergantung pada lamanya durasi; batas 30 menit ditetapkan tim sebagai peringatan dini
+    ///   sekaligus penyaring lonjakan sesaat (*transient spike*).
     fn default() -> Self {
         Self {
             moisture_threshold_pct: 85.0,
@@ -50,13 +53,14 @@ pub struct AcidShockConfig {
 }
 
 impl Default for AcidShockConfig {
-    /// Ambang bawaan *acid shock*: penurunan pH >= 0.8 dalam <= 60 menit.
+    /// Ambang bawaan *acid/alkaline shock*: perubahan pH >= 0.8 dalam <= 60 menit.
     ///
     /// Referensi:
-    /// - Brady & Weil (2016), *The Nature and Properties of Soils* (15th ed.): karena skala pH
-    ///   bersifat logaritmik (penurunan 1.0 pH = kenaikan 10x konsentrasi ion H⁺), penurunan
-    ///   mendadak >= 0.8 unit dalam 1 jam mengindikasikan oksidasi pirit/infiltrasi asam kuat
-    ///   atau kesalahan kalibrasi/kontaminasi pupuk.
+    /// - Khaleel & Anderson (2025), *Soil pH & Base Saturation* (Iowa State University
+    ///   Pressbooks): karena skala pH bersifat logaritmik dan tanah organik memiliki kapasitas
+    ///   penyangga (*buffer capacity*) tinggi, pergeseran mendadak >= 0.8 unit dalam 60 menit
+    ///   tidak wajar secara alami (angka batas 0.8 / 60 menit ditetapkan tim untuk kalibrasi
+    ///   lapangan).
     fn default() -> Self {
         Self {
             min_drop: 0.8,
@@ -76,8 +80,10 @@ impl Default for SalinityConfig {
     ///
     /// Referensi:
     /// - Ayers & Westcot (1985), *Water Quality for Agriculture*, FAO Irrigation and Drainage
-    ///   Paper No. 29 (Rev. 1) & USDA Salinity Laboratory Staff (1954), *Agriculture Handbook No. 60*:
-    ///   EC > 2.0 mS/cm mulai menimbulkan hambatan osmotik pada tanaman sensitif hingga moderat.
+    ///   Paper No. 29 (Rev. 1) & El-Ramady et al. (2024), *Soil Systems* 8(1):11:
+    ///   EC > 2.0 mS/cm (= dS/m) mulai menimbulkan hambatan osmotik pada tanaman sensitif hingga moderat.
+    /// - Souza et al. (2026), *Sensors* 26(12):3896: konfirmasi pembacaan berturut-turut
+    ///   mengurangi alarm palsu (nilai awal `min_consecutive = 2` ditetapkan tim).
     fn default() -> Self {
         Self {
             ec_threshold_ms_cm: 2.0,
@@ -339,11 +345,11 @@ impl Default for RiskConfig {
     ///   Potensi untuk Pertanian dan Aspek Lingkungan* (Balittanah & ICRAF) — pH alami
     ///   gambut tropis Indonesia berkisar 3.0–5.0, dan rentang 3.5–5.5 dipakai sebagai
     ///   baseline operasional budidaya gambut agar pengapuran tidak berlebihan.
-    /// - `ph_scale: 1.0`: deviasi 1.0 unit pH (perubahan 10x aktivitas H⁺; Brady & Weil, 2016)
-    ///   dipetakan ke skor risiko maksimum `1.0`.
-    /// - `ec_ideal_max: 1.0`, `ec_scale: 2.0`: Ayers & Westcot (1985), FAO Irrigation and
-    ///   Drainage Paper No. 29 — EC <= 1.0 mS/cm aman bagi tanaman sensitif, sedangkan
-    ///   kelebihan +2.0 mS/cm (mencapai 3.0 mS/cm) masuk kategori pembatasan salinitas berat
+    /// - `ph_scale: 1.0`: deviasi 1.0 unit pH (perubahan 10x aktivitas H⁺ pada skala logaritmik;
+    ///   Khaleel & Anderson, 2025, Iowa State University Pressbooks) dipetakan ke skor risiko `1.0`.
+    /// - `ec_ideal_max: 1.0`, `ec_scale: 2.0`: Ayers & Westcot (1985), FAO-29 & Behera et al.
+    ///   (2022), *Frontiers in Plant Science* — EC <= 1.0 mS/cm aman bagi tanaman sensitif,
+    ///   sedangkan kelebihan +2.0 mS/cm (mencapai 3.0 mS/cm) masuk pembatasan salinitas berat
     ///   (skor risiko `1.0`).
     fn default() -> Self {
         Self {
@@ -359,8 +365,8 @@ impl Default for RiskConfig {
 /// Memetakan skor risiko ternormalisasi `[0.0, 1.0]` ke 4 tingkat keparahan.
 ///
 /// Referensi & kalibrasi:
-/// - Mengadopsi matriks 4 tingkat risiko standar (ISO 31000: *Low*, *Medium*, *High*,
-///   *Critical*) dengan ambang kalibrasi operasional M4:
+/// - Pengelompokan skor risiko numerik `[0.0, 1.0]` ke 4 tingkat keparahan (*Low*, *Medium*,
+///   *High*, *Critical*; Krisper, 2021, arXiv:2103.05440) dengan batas kalibrasi operasional M4:
 ///   - `>= 0.85` -> `Critical` (mendekati/melewati batas kritis penuh)
 ///   - `>= 0.60` -> `High` (deviasi signifikan, perlu tindakan segera)
 ///   - `>= 0.30` -> `Medium` (deviasi awal, perlu pemantauan)
@@ -390,8 +396,9 @@ fn make_score(kind: RiskKind, raw: f32, confidence: Confidence) -> RiskScore {
 /// Skor risiko lengkap: Waterlogging, Dryness, serta PhShift dan EcAnomaly
 /// (dua terakhir hanya dihitung bila rata-ratanya tersedia).
 ///
-/// Referensi rumus normalisasi kelembapan (baseline lahan gambut, Agus & Subiksa, 2008;
-/// FAO Irrigation and Drainage Paper No. 56 untuk rentang kelembapan tersedia):
+/// Referensi rumus normalisasi kelembapan (Agus & Subiksa, 2008; FAO-56; fungsi skor linear
+/// 0–1 diadaptasi dari Comakli & Turgut, 2021, *Soil & Water Research* 16(4); pembanding
+/// ambang kering gambut pada Kartiwa et al., 2026, *Fire* 9(1):24):
 /// - Rentang aman kelembapan ditetapkan `45%–75%` VWC (skor risiko `0.0`).
 /// - `wet = (mean_moisture - 75.0) / 20.0`: meningkat linear dari `0.0` pada 75% hingga
 ///   jenuh kritis `1.0` pada 95% VWC (`75 + 20`), lalu dibatasi `[0.0, 1.0]` oleh `make_score`.
